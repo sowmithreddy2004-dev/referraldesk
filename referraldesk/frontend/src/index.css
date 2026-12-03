@@ -327,3 +327,65 @@ button {
   padding: 14px;
   text-align: center;
 }
+
+/* ---------- Inbox, source badges, chat assistant ---------- */
+.view-tabs { display: flex; gap: 4px; padding: 10px 28px 0; border-bottom: 1px solid var(--line); }
+.view-tabs button { background: none; border: 0; padding: 8px 16px; font-size: 14px; color: var(--ink-soft); border-bottom: 2px solid transparent; }
+.view-tabs button.on { color: var(--teal); border-bottom-color: var(--teal); font-weight: 600; }
+.badge { background: var(--rust); color: #fff; border-radius: 10px; padding: 1px 7px; font-size: 11.5px; margin-left: 4px; }
+
+.inbox-wrap { padding: 20px 28px 90px; max-width: 980px; }
+.inbox-toolbar { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.inbox-toolbar h2 { margin: 0 0 2px; font-size: 20px; }
+.inbox-sub { color: var(--ink-soft); font-size: 13.5px; max-width: 560px; }
+.source-strip { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 4px; }
+.inbox-note { background: var(--teal-dim); color: var(--teal); padding: 9px 12px; border-radius: var(--radius); font-size: 13.5px; margin: 10px 0; }
+.inbox-tabs { display: flex; gap: 6px; margin: 14px 0; flex-wrap: wrap; }
+.inbox-tabs button { background: var(--card-bg); border: 1px solid var(--line); border-radius: 14px; padding: 5px 12px; font-size: 13px; color: var(--ink-soft); }
+.inbox-tabs button span { margin-left: 4px; font-weight: 600; }
+.inbox-tabs button.on { background: var(--teal); color: #fff; border-color: var(--teal); }
+.inbox-list { display: grid; gap: 12px; }
+.inbox-empty { color: var(--ink-soft); padding: 28px; text-align: center; border: 1px dashed var(--line); border-radius: var(--radius); }
+.inbox-item { background: var(--card-bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.inbox-item.emergent { border-left: 4px solid var(--rust); }
+.inbox-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inbox-time { margin-left: auto; color: var(--ink-soft); font-size: 12.5px; }
+.inbox-sender { font-size: 13px; color: var(--ink-soft); margin-top: 8px; }
+.inbox-body { margin: 6px 0 10px; font-size: 14.5px; }
+.src-badge { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 3px; background: var(--teal-dim); color: var(--teal); }
+.src-fax { background: #ece6f4; color: #5a3d86; } .src-email { background: #dfeaf6; color: #285a8c; }
+.src-portal { background: #dff2e8; color: #1d6b43; } .src-phone { background: var(--amber-dim); color: var(--amber); }
+.src-ehr_fhir { background: #d9e8e5; color: var(--teal); } .src-csv { background: #eceae3; color: #5b6663; }
+.src-chat { background: #f4e3ee; color: #8a2e66; }
+.status-pill { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink-soft); }
+.st-auto-created { background: var(--teal-dim); color: var(--teal); border-color: transparent; }
+.st-needs-review { background: var(--amber-dim); color: var(--amber); border-color: transparent; }
+.urg { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 3px; }
+.urg-urgent { background: var(--amber-dim); color: var(--amber); } .urg-emergent { background: var(--rust); color: #fff; }
+.inbox-read { background: var(--paper); border-radius: var(--radius); padding: 10px 12px; font-size: 13.5px; }
+.read-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-soft); margin-bottom: 6px; }
+.read-grid { display: grid; grid-template-columns: 90px 1fr; gap: 4px 10px; }
+.read-grid span { color: var(--ink-soft); }
+.conf-bar { display: inline-block; width: 70px; height: 6px; background: var(--line); border-radius: 3px; vertical-align: middle; overflow: hidden; }
+.conf-bar i { display: block; height: 100%; background: var(--teal); }
+.flag { color: var(--rust); font-size: 13px; margin-top: 6px; } .flag.soft { color: var(--amber); }
+.inbox-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.inbox-actions select { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); font: inherit; background: #fff; }
+.inbox-done { margin-top: 10px; color: var(--teal); font-size: 13px; }
+
+.chat-fab { position: fixed; right: 22px; bottom: 22px; background: var(--teal); color: #fff; border: 0; border-radius: 24px; padding: 12px 20px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.2); z-index: 50; }
+.chat-panel { position: fixed; right: 22px; bottom: 22px; width: 380px; max-width: calc(100vw - 24px); height: 520px; max-height: calc(100vh - 40px); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.22); display: flex; flex-direction: column; z-index: 60; }
+.chat-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--teal); color: #fff; border-radius: 6px 6px 0 0; }
+.chat-head small { display: block; opacity: .85; font-size: 11.5px; }
+.chat-head button { background: none; border: 0; color: #fff; font-size: 22px; line-height: 1; }
+.chat-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.bubble { max-width: 88%; padding: 8px 12px; border-radius: 10px; font-size: 14px; white-space: pre-wrap; }
+.bubble.user { align-self: flex-end; background: var(--teal); color: #fff; }
+.bubble.assistant { align-self: flex-start; background: var(--paper); }
+.bubble.dim { color: var(--ink-soft); }
+.draft-card { margin-top: 8px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); font-size: 13px; display: grid; gap: 6px; }
+.draft-card .ok { color: var(--teal); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px; }
+.chips button { background: var(--teal-dim); color: var(--teal); border: 0; border-radius: 12px; padding: 5px 10px; font-size: 12.5px; }
+.chat-input { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+.chat-input input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); font: inherit; }

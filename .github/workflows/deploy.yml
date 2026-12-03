@@ -76,10 +76,26 @@ jobs:
           echo "Health check failed"
           exit 1
 
+      - name: Build, push and deploy frontend
+        id: frontend
+        run: |
+          FIMAGE="${IMAGE%/backend}/frontend"
+          docker build -f referraldesk/frontend/Dockerfile -t "$FIMAGE:$GITHUB_SHA" referraldesk
+          docker push "$FIMAGE:$GITHUB_SHA"
+          kubectl -n "$NAMESPACE" set image deploy/frontend "frontend=$FIMAGE:$GITHUB_SHA"
+          kubectl -n "$NAMESPACE" rollout status deploy/frontend --timeout=120s
+          H=$(curl -s -o /dev/null -w '%{http_code}' "$APP_URL/")
+          echo "frontend health: $H"
+          [ "$H" = "200" ]
+
       - name: Roll back to previous version
         if: failure() && steps.deploy.conclusion != 'skipped'
         run: |
           echo "Deploy or health check failed. Rolling back."
+          if [ "${{ steps.frontend.conclusion }}" = "failure" ]; then
+            kubectl -n "$NAMESPACE" rollout undo deploy/frontend
+            kubectl -n "$NAMESPACE" rollout status deploy/frontend --timeout=120s
+          fi
           kubectl -n "$NAMESPACE" rollout undo "deploy/$DEPLOYMENT"
           kubectl -n "$NAMESPACE" rollout status "deploy/$DEPLOYMENT" --timeout=120s
           ok=0

@@ -41,4 +41,28 @@ export const api = {
 
   simulateBurst: (count) =>
     fetch(`${API_BASE}/demo/simulate-burst?count=${count}`, { method: "POST" }).then(handle),
+
+  // ---- inbox, AI, chat ----
+  listInbox: () => fetch(`${API_BASE}/inbox`).then(handle),
+  simulateIntake: (count = 6) =>
+    fetch(`${API_BASE}/inbox/simulate?count=${count}`, { method: "POST" }).then(handle),
+  approveInbox: (id, overrides = {}) =>
+    fetch(`${API_BASE}/inbox/${id}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(overrides),
+    }).then(handle),
+  dismissInbox: (id) => fetch(`${API_BASE}/inbox/${id}/dismiss`, { method: "POST" }).then(handle),
+  importCsv: (file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return fetch(`${API_BASE}/inbox/import-csv`, { method: "POST", body: fd }).then(handle);
+  },
+  chat: (message, history) =>
+    fetch(`${API_BASE}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, history }),
+    }).then(handle),
+  aiStatus: () => fetch(`${API_BASE}/ai/status`).then(handle),
 };

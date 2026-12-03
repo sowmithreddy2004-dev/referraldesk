@@ -16,6 +16,8 @@ from models import (
 )
 from schemas import ReferralOut, ReferralCreate, ReferralStatusUpdate, ProviderOut, PatientOut
 from queue_worker import enqueue_job, worker_loop, sla_monitor_loop
+from referral_service import create_referral_record
+from inbox_routes import router as inbox_router, ensure_inbox_schema
 
 MOCK_EHR_URL = os.getenv("MOCK_EHR_URL", "http://localhost:9000")
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
@@ -23,6 +25,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
 app = FastAPI(title="ReferralDesk API")
+app.include_router(inbox_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -36,6 +39,7 @@ background_tasks = []
 
 @app.on_event("startup")
 async def start_background_workers():
+    ensure_inbox_schema()
     # These two loops are the local equivalent of an SQS-triggered Lambda
     # and a scheduled EventBridge/Lambda SLA sweep.
     background_tasks.append(asyncio.create_task(worker_loop()))
@@ -93,35 +97,7 @@ async def create_referral(payload: ReferralCreate, db: Session = Depends(get_db)
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
 
-    referral = Referral(
-        patient_id=patient.id,
-        specialty_requested=payload.specialty_requested,
-        status=ReferralStatus.NEW,
-        notes=payload.notes,
-    )
-    db.add(referral)
-    db.commit()
-    db.refresh(referral)
-
-    db.add(ReferralEvent(
-        referral_id=referral.id,
-        event_type="CREATED",
-        detail=f"Referral created for {patient.first_name} {patient.last_name} "
-               f"requesting {payload.specialty_requested}.",
-    ))
-    referral.status = ReferralStatus.MATCHING
-    db.add(ReferralEvent(
-        referral_id=referral.id,
-        event_type="QUEUED_FOR_MATCHING",
-        detail="Enqueued to background matching worker (local SQS/Lambda stand-in).",
-    ))
-    db.commit()
-    db.refresh(referral)
-
-    # Hand off to the async worker instead of matching synchronously in this request.
-    await enqueue_job({"type": "MATCH_REFERRAL", "referral_id": referral.id})
-
-    return referral
+    return await create_referral_record(db, patient, payload.specialty_requested, payload.notes)
 
 
 @app.patch("/api/referrals/{referral_id}/status", response_model=ReferralOut)

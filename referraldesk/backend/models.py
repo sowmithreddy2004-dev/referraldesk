@@ -109,3 +109,30 @@ class ReferralDocument(Base):
     uploaded_at = Column(DateTime, default=datetime.utcnow)
 
     referral = relationship("Referral", back_populates="documents")
+
+
+class InboxMessage(Base):
+    """An inbound referral request from any channel (fax, email, portal, EHR/FHIR, voicemail, chat).
+
+    The raw text is kept as received; `extracted` holds the structured fields the
+    triage step pulled out of it, so a coordinator can always see what the system understood.
+    """
+    __tablename__ = "inbox_messages"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    source = Column(String, nullable=False, index=True)      # fax | email | portal | phone | ehr_fhir | csv | chat
+    sender = Column(String, nullable=True)
+    subject = Column(String, nullable=True)
+    body = Column(Text, nullable=False)
+    received_at = Column(DateTime, default=datetime.utcnow, index=True)
+    status = Column(String, nullable=False, default="New", index=True)  # Auto-created | Needs review | Approved | Dismissed
+    urgency = Column(String, nullable=True)                  # Routine | Urgent | Emergent
+    specialty = Column(String, nullable=True)
+    patient_id = Column(String, ForeignKey("patients.id"), nullable=True)
+    confidence = Column(Float, nullable=True)
+    extracted = Column(Text, nullable=True)                  # JSON: summary, missing, flags, reasoning
+    ai_mode = Column(String, nullable=True)                  # claude | rules
+    referral_id = Column(String, ForeignKey("referrals.id"), nullable=True)
+    handled_at = Column(DateTime, nullable=True)
+
+    patient = relationship("Patient")
