@@ -4,7 +4,9 @@ import { api } from "../api.js";
 /** Sign-in, or first-run setup of the admin account when the site has no users yet. */
 export default function SignIn({ state, onSignedIn }) {
   const setup = state?.needs_setup;
-  const [f, setF] = useState({ name: "", email: "", password: "", confirm: "", setup_code: "" });
+  // A setup link (…/?setup=CODE) fills the code in, so the first person only types their own details.
+  const linkCode = new URLSearchParams(window.location.search).get("setup") || "";
+  const [f, setF] = useState({ name: "", email: "", password: "", confirm: "", setup_code: linkCode });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -18,6 +20,7 @@ export default function SignIn({ state, onSignedIn }) {
       const user = setup
         ? await api.setup({ name: f.name, email: f.email, password: f.password, setup_code: f.setup_code || null })
         : await api.login(f.email, f.password);
+      if (linkCode) window.history.replaceState(null, "", window.location.pathname);
       onSignedIn(user);
     } catch (err) {
       setError(err.message);
@@ -40,10 +43,13 @@ export default function SignIn({ state, onSignedIn }) {
             : "For referral coordinators. Sending a referral? Use the public form instead."}
         </p>
 
-        {setup && state?.setup_code_required && (
+        {setup && state?.setup_code_required && linkCode && (
+          <p className="link-ok">Your setup code was filled in from the link. Just add your details below.</p>
+        )}
+        {setup && state?.setup_code_required && !linkCode && (
           <label className="field"><span>Setup code</span>
             <input value={f.setup_code} onChange={set("setup_code")} required autoComplete="off" spellCheck="false" />
-            <small className="muted">The one-time code you were given with this site.</small>
+            <small className="muted">The one-time code you were given with this site, or open your setup link instead.</small>
           </label>
         )}
         {setup && (

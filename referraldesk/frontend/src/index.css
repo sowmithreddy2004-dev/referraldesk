@@ -386,6 +386,7 @@ select:disabled { background: var(--bg); color: var(--ink-2); }
 .signin-card { width: min(420px, 100%); background: var(--surface); border-radius: var(--r-lg); padding: 28px 30px; box-shadow: var(--shadow-pop); display: grid; gap: 4px; }
 .signin-card h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin-top: 18px; }
 .signin-card > p.muted { margin-bottom: 16px; }
+.link-ok { background: var(--ok-tint); color: var(--ok); font-weight: 600; font-size: 13.5px; padding: 8px 11px; border-radius: var(--r-sm); margin-bottom: 12px; }
 .signin-btn { width: 100%; margin: 6px 0 10px; }
 .brand-dark { color: var(--navy); padding: 0; }
 .me { display: flex; align-items: center; gap: 9px; background: none; border: 0; color: #fff; padding: 6px 4px; border-radius: var(--r-sm); text-align: left; }
