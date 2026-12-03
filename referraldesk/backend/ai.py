@@ -49,11 +49,28 @@ class AIUnavailable(Exception):
     pass
 
 
+def _cfg() -> dict:
+    from settings import get_settings  # late import: settings is a sibling module
+    try:
+        return get_settings()
+    except Exception:
+        return {}
+
+
+def api_key() -> str:
+    """The client's own Claude key from Settings, else the server's ANTHROPIC_API_KEY."""
+    return (_cfg().get("anthropic_api_key") or os.getenv("ANTHROPIC_API_KEY") or "").strip()
+
+
+def model() -> str:
+    return _cfg().get("ai_model") or AI_MODEL
+
+
 def provider() -> str:
     explicit = os.getenv("AI_PROVIDER", "").lower()
     if explicit in ("rules", "anthropic", "vertex"):
         return explicit
-    return "anthropic" if os.getenv("ANTHROPIC_API_KEY") else "rules"
+    return "anthropic" if api_key() else "rules"
 
 
 # ---------------------------------------------------------------- LLM transport
@@ -77,21 +94,27 @@ async def llm_call(system: str, messages: list, tools: list | None = None, max_t
     try:
         if prov == "anthropic":
             url = "https://api.anthropic.com/v1/messages"
-            headers = {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
-                       "content-type": "application/json"}
-            body["model"] = AI_MODEL
+            key = api_key()
+            if not key:
+                raise AIUnavailable("no Claude API key is set")
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+            body["model"] = model()
         else:  # vertex
             region = os.getenv("VERTEX_REGION", "us-east5")
             project = os.environ["GCP_PROJECT"]
             token = await asyncio.to_thread(_vertex_token)
             url = (f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}"
-                   f"/publishers/anthropic/models/{AI_MODEL}:rawPredict")
+                   f"/publishers/anthropic/models/{model()}:rawPredict")
             headers = {"Authorization": f"Bearer {token}", "content-type": "application/json"}
             body["anthropic_version"] = "vertex-2023-10-16"
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(timeout=45.0) as client:
             resp = await client.post(url, headers=headers, json=body)
         if resp.status_code != 200:
-            raise AIUnavailable(f"{prov} returned {resp.status_code}")
+            try:
+                why = resp.json().get("error", {}).get("message", "")
+            except Exception:
+                why = ""
+            raise AIUnavailable(f"Claude returned {resp.status_code}{': ' + why if why else ''}")
         return resp.json()
     except AIUnavailable:
         raise

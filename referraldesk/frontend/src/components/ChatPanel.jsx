@@ -5,12 +5,12 @@ import { Kbd, copyText, useToast } from "../ui.jsx";
 const STARTERS = [
   "How are we doing today?",
   "What's waiting in the inbox?",
-  "Approve all ready",
+  "Approve everything that's ready",
   "Which referrals are due soon?",
   "Refer Daniel Okafor to endocrinology, urgent",
   "Why is Aisha's orthopedics referral stuck?",
-  "Where are requests coming from?",
-  "Add partner Lakeview Clinic",
+  "Mark all scheduled referrals completed",
+  "Which providers take NET-A?",
 ];
 
 const KEY = "rd.chat";
@@ -20,11 +20,13 @@ function loadHistory() {
 
 export default function ChatPanel({ open, setOpen, user, onChanged, onNavigate }) {
   const toast = useToast();
-  const greeting = { role: "assistant", content: `Hi ${user.name.split(" ")[0]}. Ask me anything about referrals, the inbox, patients or partners, or tell me what to do. I'll ask before changing anything.` };
+  const greeting = { role: "assistant", content: `Hi ${user.name.split(" ")[0]}. Ask me anything about referrals, the inbox, patients, providers or partners, or just tell me what to do: approve requests, create or update referrals, assign providers, add notes. Every change I make is recorded in the referral's history.` };
   const [msgs, setMsgs] = useState(() => loadHistory() || [greeting]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState(null);
+  const [auto, setAuto] = useState(true);
+  const [aiError, setAiError] = useState(null);
   const end = useRef(null);
   const input = useRef(null);
 
@@ -48,7 +50,10 @@ export default function ChatPanel({ open, setOpen, user, onChanged, onNavigate }
     try {
       const r = await api.chat(q, history);
       setMode(r.mode);
+      setAuto(r.auto_apply !== false);
+      setAiError(r.ai_error || null);
       setMsgs((m) => [...m, { role: "assistant", content: r.reply, actions: r.actions || [] }]);
+      if ((r.actions || []).some((a) => a.type === "done" && a.ok)) onChanged();
     } catch (e) {
       setMsgs((m) => [...m, { role: "assistant", content: `That didn't work: ${e.message}`, error: true }]);
     } finally { setBusy(false); }
@@ -94,7 +99,10 @@ export default function ChatPanel({ open, setOpen, user, onChanged, onNavigate }
       <header className="assistant-head">
         <div>
           <b>Assistant</b>
-          <small>{mode === "claude" ? "Powered by Claude" : "Rule-based (no AI key set)"}. Changes need your Confirm.</small>
+          <small>
+            {mode === "claude" ? "Powered by Claude" : aiError ? "Claude unavailable: using simple mode" : "Simple mode: connect Claude in Settings"}
+            {auto ? ". Makes changes when asked." : ". Asks before changes."}
+          </small>
         </div>
         <div className="assistant-tools">
           <button onClick={clear} title="Start over">Clear</button>
@@ -112,6 +120,20 @@ export default function ChatPanel({ open, setOpen, user, onChanged, onNavigate }
                 <button className="btn btn-small" onClick={() => copyText(m.secret, toast)}>Copy key</button>
               </div>
             )}
+            {(m.actions || []).filter((a) => a.type === "done").map((a) => (
+              <div key={a.id} className={`done-card ${a.ok ? "" : "done-failed"}`}>
+                <span className="done-mark" aria-hidden="true">{a.ok ? "\u2713" : "!"}</span>
+                <div>
+                  <p>{a.ok ? a.summary : a.text}</p>
+                  {a.secret && (
+                    <div className="secret">
+                      <code>{a.secret}</code>
+                      <button className="btn btn-small" onClick={() => copyText(a.secret, toast)}>Copy key</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
             {(m.actions || []).filter((a) => a.type === "confirm").map((a) => (
               <div key={a.id} className={`confirm-card state-${a.state || "proposed"}`}>
                 <p>{a.summary}</p>
@@ -146,6 +168,7 @@ export default function ChatPanel({ open, setOpen, user, onChanged, onNavigate }
         </div>
       )}
 
+      {aiError && mode !== "claude" && <p className="assistant-warn">Claude didn't answer ({aiError}). Check the key in Settings.</p>}
       <form className="assistant-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea ref={input} rows={2} value={text} onChange={(e) => setText(e.target.value)}
           placeholder="Ask a question or say what to do"

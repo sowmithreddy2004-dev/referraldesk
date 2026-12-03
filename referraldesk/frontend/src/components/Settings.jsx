@@ -91,6 +91,8 @@ export default function Settings({ user, onSaved }) {
           </label>
         </fieldset>
 
+        <AiSection s={s} set={set} admin={admin} onKeySaved={(out) => { setS(out); setSaved(out); }} />
+
         {admin && (
           <div className="settings-actions">
             <button className="btn btn-primary" disabled={busy || !dirty}>{busy ? "Saving…" : "Save settings"}</button>
@@ -99,5 +101,78 @@ export default function Settings({ user, onSaved }) {
         )}
       </form>
     </div>
+  );
+}
+
+function AiSection({ s, set, admin, onKeySaved }) {
+  const toast = useToast();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [test, setTest] = useState(null);
+  const connected = s.anthropic_key_set || s.anthropic_key_from_server;
+
+  async function saveKey(value) {
+    setBusy(true);
+    setTest(null);
+    try {
+      const out = await api.saveSettings({ anthropic_api_key: value });
+      onKeySaved(out);
+      setKey("");
+      if (value) {
+        const t = await api.testAi();
+        setTest(t);
+        toast(t.ok ? "Claude is connected" : `Saved, but Claude didn't answer: ${t.detail}`, t.ok ? "ok" : "warn");
+      } else {
+        toast("Key removed. The assistant is back in simple mode.");
+      }
+    } catch (err) { toast(err.message, "error"); } finally { setBusy(false); }
+  }
+
+  async function runTest() {
+    setBusy(true);
+    try { setTest(await api.testAi()); } catch (err) { toast(err.message, "error"); } finally { setBusy(false); }
+  }
+
+  return (
+    <fieldset className="channel settings-group" disabled={!admin}>
+      <legend>Claude AI</legend>
+      <div className={`ai-status ${connected && test?.ok !== false ? "on" : ""} ${test?.ok === false ? "bad" : ""}`}>
+        {!connected && <>Not connected. The assistant works in simple mode and only understands set phrases.</>}
+        {connected && test?.ok === false && <>A key is saved{s.anthropic_key_hint ? ` (${s.anthropic_key_hint})` : ""}, but Claude turned it down: {test.detail}. Check the key and save it again.</>}
+        {connected && test?.ok === true && <>Claude is connected and answering ({test.model}). Triage and the assistant use it.</>}
+        {connected && !test && <>A key is saved{s.anthropic_key_hint ? ` (${s.anthropic_key_hint})` : " on the server"}. Triage and the assistant use it. Press Test now to check it works.</>}
+      </div>
+      <div className="key-row">
+        <label className="field">
+          <span>{connected ? "Replace the Claude API key" : "Claude API key"}</span>
+          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…" autoComplete="off" spellCheck="false" />
+        </label>
+        <button type="button" className="btn btn-primary" disabled={busy || !key.trim()} onClick={() => saveKey(key.trim())}>{busy ? "Checking…" : "Save and test"}</button>
+        {connected && s.anthropic_key_set && <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => saveKey("")}>Remove key</button>}
+      </div>
+      <p className="muted small">Get a key at console.anthropic.com under API keys. It's stored on your server and never shown again.</p>
+      {connected && (
+        <div className="settings-grid">
+          <label className="field">
+            <span>Model</span>
+            <select value={s.ai_model} onChange={set("ai_model")}>
+              {(s.ai_models || []).map((m) => <option key={m} value={m}>{m === "claude-sonnet-5-5" ? "Claude Sonnet 5.5 (recommended)" : m === "claude-opus-5-5" ? "Claude Opus 5.5 (most capable, slower)" : "Claude Haiku 5.5 (fastest, cheapest)"}</option>)}
+            </select>
+          </label>
+          <div className="field">
+            <span>Connection</span>
+            <div><button type="button" className="btn btn-small" disabled={busy} onClick={runTest}>Test now</button>
+              {test && <span className={test.ok ? "text-ok" : "text-late"}> {test.ok ? `Working (${test.model})` : test.detail}</span>}</div>
+          </div>
+        </div>
+      )}
+      <label className="setting-row">
+        <input type="checkbox" checked={s.assistant_auto_apply} onChange={set("assistant_auto_apply")} />
+        <span><b>Let the assistant make changes when asked</b><br />
+          <span className="muted">It approves, creates and updates straight away and reports what it did; every change goes into the referral history.
+            Off: it shows each change with a Confirm button first.</span></span>
+      </label>
+      <p className="privacy">With Claude connected, request text and patient names are sent to Anthropic to be read. Before using real patient data, make sure your organisation has a Business Associate Agreement with Anthropic (or use Claude through your cloud provider under your agreement there).</p>
+    </fieldset>
   );
 }
