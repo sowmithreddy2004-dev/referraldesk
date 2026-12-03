@@ -138,6 +138,8 @@ class InboxMessage(Base):
     patient = relationship("Patient")
     submission = relationship("ExternalSubmission", uselist=False, viewonly=True,
                               primaryjoin="InboxMessage.id == foreign(ExternalSubmission.inbox_message_id)")
+    attachments = relationship("InboxAttachment", viewonly=True, order_by="InboxAttachment.created_at",
+                               primaryjoin="InboxMessage.id == foreign(InboxAttachment.inbox_message_id)")
 
 
 class ReferralPartner(Base):
@@ -224,3 +226,42 @@ class ChatAction(Base):
     created_by = Column(String, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     handled_at = Column(DateTime, nullable=True)
+
+
+class InboxAttachment(Base):
+    """A file sent with an outside request (referral letter, test results, images)."""
+    __tablename__ = "inbox_attachments"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    inbox_message_id = Column(String, ForeignKey("inbox_messages.id"), nullable=False, index=True)
+    file_name = Column(String, nullable=False)
+    content_type = Column(String, nullable=True)
+    size_bytes = Column(Integer, nullable=False, default=0)
+    storage_path = Column(String, nullable=False)
+    text_excerpt = Column(Text, nullable=True)       # text read from a PDF, used by triage
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AppSetting(Base):
+    """Per-client settings (branding and automation), editable by an admin."""
+    __tablename__ = "app_settings"
+
+    key = Column(String, primary_key=True)
+    value = Column(Text, nullable=True)              # JSON
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ProviderProfile(Base):
+    """Extra public details for a provider, e.g. imported from the NPPES NPI Registry."""
+    __tablename__ = "provider_profiles"
+
+    provider_id = Column(String, ForeignKey("providers.id"), primary_key=True)
+    npi = Column(String, nullable=True, index=True)
+    credential = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    phone = Column(String, nullable=True)
+    taxonomy = Column(String, nullable=True)
+    source = Column(String, nullable=True)           # npi_registry | manual
+    imported_at = Column(DateTime, default=datetime.utcnow)
+
+    provider = relationship("Provider")

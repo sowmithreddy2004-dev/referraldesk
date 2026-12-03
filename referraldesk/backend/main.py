@@ -21,6 +21,8 @@ from inbox_routes import router as inbox_router, ensure_inbox_schema
 from external_intake import router as external_router
 from auth import router as auth_router, require_login_middleware
 from assistant import router as assistant_router
+from settings import router as settings_router
+from opendata import router as opendata_router
 
 MOCK_EHR_URL = os.getenv("MOCK_EHR_URL", "http://localhost:9000")
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
@@ -32,6 +34,8 @@ app.include_router(inbox_router)
 app.include_router(external_router)
 app.include_router(auth_router)
 app.include_router(assistant_router)
+app.include_router(settings_router)
+app.include_router(opendata_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -137,14 +141,15 @@ async def upload_document(referral_id: str, file: UploadFile = File(...), db: Se
     if not referral:
         raise HTTPException(status_code=404, detail="Referral not found")
 
+    name = gcs_storage.safe_name(file.filename)
     dest_path = gcs_storage.save_upload(
-        f"{referral_id}/{file.filename}", file.file, file.content_type
+        f"{referral_id}/{name}", file.file, file.content_type
     )
 
     # storage_path today is a local path; swapping to S3 means storing the S3 key here instead.
     doc = ReferralDocument(
         referral_id=referral_id,
-        file_name=file.filename,
+        file_name=name,
         storage_path=dest_path,
         content_type=file.content_type,
     )
@@ -152,7 +157,7 @@ async def upload_document(referral_id: str, file: UploadFile = File(...), db: Se
     db.add(ReferralEvent(
         referral_id=referral_id,
         event_type="DOCUMENT_UPLOADED",
-        detail=f"Document '{file.filename}' attached to referral.",
+        detail=f"Document '{name}' attached to referral.",
     ))
     db.commit()
     db.refresh(referral)

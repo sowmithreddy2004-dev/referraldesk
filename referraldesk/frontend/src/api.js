@@ -85,6 +85,32 @@ export const api = {
   insurancePlans: () => fetch(`${API_BASE}/insurance-plans`).then(handle),
   createPatientFromInbox: (id, payload) => post(`${API_BASE}/inbox/${id}/create-patient`, payload),
 
+  // ---- settings, providers, open data ----
+  settings: () => fetch(`${API_BASE}/settings`).then(handle),
+  saveSettings: (patch) =>
+    fetch(`${API_BASE}/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then(handle),
+  providerDirectory: () => fetch(`${API_BASE}/provider-directory`).then(handle),
+  updateProvider: (id, patch) =>
+    fetch(`${API_BASE}/provider-directory/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then(handle),
+  npiSearch: (payload) => post(`${API_BASE}/opendata/npi-search`, payload),
+  importProvider: (payload) => post(`${API_BASE}/opendata/import-provider`, payload),
+  icd10: (q) => fetch(`${API_BASE}/opendata/icd10?q=${encodeURIComponent(q)}`).then(handle),
+  attachmentUrl: (msgId, attId) => `${API_BASE}/inbox/${msgId}/attachments/${attId}`,
+  documentUrl: (docId) => `${API_BASE}/documents/${docId}`,
+  uploadPublicAttachment: (trackingId, file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return fetch(`${API_BASE}/public/referrals/${trackingId}/attachments`, { method: "POST", body: fd }).then(handle);
+  },
+
   // ---- sign-in ----
   authState: () => fetch(`${API_BASE}/auth/state`).then(handle),
   setup: (payload) => post(`${API_BASE}/auth/setup`, payload),

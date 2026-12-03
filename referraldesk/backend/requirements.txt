@@ -10,3 +10,4 @@ python-dotenv==1.0.1
 alembic
 google-cloud-storage
 google-cloud-secret-manager
+pypdf

@@ -10,6 +10,8 @@
 | Assistant | `backend/assistant.py`, `ChatPanel.jsx` | Answers questions and runs the app: see below |
 | Match explanation | `GET /api/referrals/{id}/match-explanation` | Shows why each provider was kept or excluded |
 
+Also: text in attached PDF referral letters is read to fill in a missing patient or specialty (flagged for checking).
+
 ## Safety design (what to say in Q&A)
 1. The model only proposes. Patient ids, specialties and statuses are re-validated against the database in code.
 2. Inbound text is untrusted. It is passed as data and the output is parsed as strict JSON, so text such as "ignore previous instructions" cannot create anything (covered by a test).

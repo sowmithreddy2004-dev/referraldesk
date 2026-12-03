@@ -17,6 +17,8 @@ Everything lands in the same inbox and goes through the same triage. Rules:
 """
 import hashlib
 import hmac
+import io
+import json
 import os
 import re
 import secrets
@@ -25,22 +27,26 @@ from collections import defaultdict, deque
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 import ai
 from database import get_db
-from inbox_routes import ingest, _out
-from models import ExternalSubmission, InboxMessage, Patient, Referral, ReferralPartner
+from inbox_routes import ingest, _out, copy_attachments_to_referral
+from settings import get_settings, public_branding
+from gcs_storage import safe_name, save_upload
+from models import ExternalSubmission, InboxAttachment, InboxMessage, Patient, Referral, ReferralPartner
 
 router = APIRouter()
 
-ORG_NAME = os.getenv("ORG_NAME", "ReferralDesk Specialty Network")
 PUBLIC_RATE_LIMIT = int(os.getenv("PUBLIC_RATE_LIMIT", "10"))       # submissions per IP per hour
-# Public requests become referrals on their own only when the patient is already on file and the
-# name AND date of birth match exactly (plus the usual triage rules). Set to false to review all.
-PUBLIC_AUTO_CREATE = os.getenv("PUBLIC_AUTO_CREATE", "true").lower() == "true"
+# Whether verified public requests may become referrals on their own is a per-client setting
+# (settings.public_auto_create); see the verified() check in public_referral.
+MAX_FILES = 5
+MAX_FILE_MB = 10
+ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".gif", ".doc", ".docx", ".txt", ".rtf", ".tif", ".tiff"}
+UPLOAD_WINDOW_HOURS = 2
 INBOUND_CHANNELS = {"email": "email", "fax": "fax", "sms": "sms"}
 
 # ------------------------------------------------------------------ helpers
@@ -128,8 +134,8 @@ class PublicReferralIn(BaseModel):
 
 @router.get("/api/public/intake-config")
 def intake_config():
-    return {"org_name": ORG_NAME, "specialties": ai.SPECIALTIES, "urgencies": ["Routine", "Urgent"],
-            "emergency_notice": "This form is not for emergencies. If this is a medical emergency, call 911."}
+    return {**public_branding(), "specialties": ai.SPECIALTIES, "urgencies": ["Routine", "Urgent"],
+            "max_files": MAX_FILES, "max_file_mb": MAX_FILE_MB, "file_types": sorted(ALLOWED_EXT)}
 
 
 @router.post("/api/public/referrals")
@@ -156,7 +162,7 @@ async def public_referral(payload: PublicReferralIn, request: Request, db: Sessi
         sender = f"{sender} (via {site})"
 
     def verified(result):
-        if not PUBLIC_AUTO_CREATE:
+        if not get_settings(db)["public_auto_create"]:
             return False, "Public form requests are set to always be reviewed"
         p = db.query(Patient).filter(Patient.id == result["patient_id"]).first() if result["patient_id"] else None
         same = (p and payload.patient_dob and p.date_of_birth == payload.patient_dob.strip()
@@ -176,7 +182,80 @@ async def public_referral(payload: PublicReferralIn, request: Request, db: Sessi
     accepted = msg.status == "Auto-created"
     return {"tracking_id": sub.id, "status": "Accepted" if accepted else "Received",
             "message": ("Thanks. The referral has been accepted and the team is finding a specialist."
-                        if accepted else "Thanks. The referral team will review this, usually within one business day.")}
+                        if accepted else f"Thanks. The referral team will review this, usually within {get_settings(db)['review_time']}.")}
+
+
+@router.post("/api/public/referrals/{tracking_id}/attachments")
+async def public_attachment(tracking_id: str, request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Adds one file to a request just sent. The tracking code (a random UUID only the sender has)
+    authorises it, for a short time after sending, up to MAX_FILES files."""
+    _rate_limit(f"upload:{_client_ip(request)}", 40)
+    sub = db.query(ExternalSubmission).filter(ExternalSubmission.id == tracking_id).first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="No referral found for that tracking code")
+    if (datetime.utcnow() - sub.created_at).total_seconds() > UPLOAD_WINDOW_HOURS * 3600:
+        raise HTTPException(status_code=403, detail="Files can only be added just after sending. Please send a new referral.")
+    return await save_attachment(db, sub.inbox_message, file)
+
+
+async def save_attachment(db: Session, msg: InboxMessage, file: UploadFile) -> dict:
+    name = safe_name(file.filename)
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in ALLOWED_EXT:
+        raise HTTPException(status_code=400, detail=f"{name}: this type of file can't be attached. Use PDF, an image, Word or text.")
+    if db.query(InboxAttachment).filter(InboxAttachment.inbox_message_id == msg.id).count() >= MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"Up to {MAX_FILES} files can be attached")
+    data = await file.read(MAX_FILE_MB * 1024 * 1024 + 1)
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(status_code=400, detail=f"{name} is larger than {MAX_FILE_MB} MB")
+    if not data:
+        raise HTTPException(status_code=400, detail=f"{name} is empty")
+    path = save_upload(f"inbox/{msg.id}/{secrets.token_hex(4)}-{name}", io.BytesIO(data), file.content_type)
+    att = InboxAttachment(inbox_message_id=msg.id, file_name=name, content_type=file.content_type,
+                          size_bytes=len(data), storage_path=path, text_excerpt=_pdf_text(data) if ext == ".pdf" else None)
+    db.add(att)
+    db.commit()
+    if msg.referral_id:
+        copy_attachments_to_referral(db, msg)
+    elif msg.status == "Needs review" and att.text_excerpt and (not msg.patient_id or not msg.specialty):
+        await _retriage_with_attachments(db, msg)
+    return {"id": att.id, "file_name": att.file_name, "size_bytes": att.size_bytes}
+
+
+def _pdf_text(data: bytes) -> str | None:
+    """Text from a PDF (first pages only), so triage can read an attached referral letter."""
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(data))
+        text = " ".join((p.extract_text() or "") for p in reader.pages[:4])
+        text = " ".join(text.split())
+        return text[:6000] or None
+    except Exception:
+        return None
+
+
+async def _retriage_with_attachments(db: Session, msg: InboxMessage):
+    """Fill in what the message lacked (patient, specialty) from attached letters. Never auto-creates."""
+    letters = " ".join(a.text_excerpt for a in msg.attachments if a.text_excerpt)
+    result = await ai.triage(db, f"{msg.subject or ''}\n{msg.body}\n{letters}")
+    extra = json.loads(msg.extracted or "{}")
+    changed = []
+    if not msg.patient_id and result["patient_id"]:
+        msg.patient_id = result["patient_id"]
+        extra["patient_matched_by"] = f"{result['patient_matched_by']} in an attached file"
+        changed.append("patient")
+    if not msg.specialty and result["specialty"]:
+        msg.specialty = result["specialty"]
+        changed.append("specialty")
+    if changed:
+        order = ["Routine", "Urgent", "Emergent"]
+        msg.urgency = max(msg.urgency or "Routine", result["urgency"], key=order.index)
+        extra["missing"] = result["missing"]
+        extra["flags"] = list(dict.fromkeys(extra.get("flags", []) + result["flags"]))
+        extra["flags"].append(f"{' and '.join(changed).capitalize()} read from an attached file: check before creating")
+        msg.extracted = json.dumps(extra)
+        msg.confidence = max(msg.confidence or 0, result["confidence"])
+        db.commit()
 
 
 # ------------------------------------------------------------------ 2. tracking
@@ -205,7 +284,7 @@ def track(tracking_id: str, request: Request, db: Session = Depends(get_db)):
     ref = db.query(Referral).filter(Referral.id == msg.referral_id).first() if msg.referral_id else None
     label, text, step = _public_status(msg, ref)
     return {"tracking_id": sub.id, "status": label, "detail": text, "step": step,
-            "submitted_at": sub.created_at.isoformat() + "Z", "org_name": ORG_NAME,
+            "submitted_at": sub.created_at.isoformat() + "Z", "org_name": get_settings(db)["org_name"],
             "steps": ["Received", "In review", "Accepted", "Scheduled"]}
 
 
@@ -287,7 +366,16 @@ async def inbound(channel: str, token: str, request: Request, db: Session = Depe
     sub = _record(db, msg, channel, partner, submitter_type="partner", submitter_org=partner.name,
                   submitter_email=str(sender) if "@" in str(sender) else None,
                   submitter_phone=str(sender) if channel == "sms" else None)
-    return {"ok": True, "tracking_id": sub.id, "inbox_status": msg.status}
+    saved, skipped = 0, []
+    if "json" not in ctype:
+        for value in data.values():
+            if hasattr(value, "filename") and hasattr(value, "read") and saved < MAX_FILES:
+                try:
+                    await save_attachment(db, msg, value)
+                    saved += 1
+                except HTTPException as e:
+                    skipped.append(e.detail)
+    return {"ok": True, "tracking_id": sub.id, "inbox_status": msg.status, "attachments": saved, "skipped": skipped}
 
 
 # ------------------------------------------------------------------ 5. partner management
@@ -367,4 +455,4 @@ def intake_summary(db: Session = Depends(get_db)):
     counts: dict[str, int] = {}
     for (c,) in rows:
         counts[c] = counts.get(c, 0) + 1
-    return {"by_channel": counts, "partners": db.query(ReferralPartner).count(), "org_name": ORG_NAME}
+    return {"by_channel": counts, "partners": db.query(ReferralPartner).count(), "org_name": get_settings(db)["org_name"]}

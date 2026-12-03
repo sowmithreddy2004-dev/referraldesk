@@ -108,3 +108,26 @@ export async function copyText(text, toast) {
     toast?.("Copy failed. Select the text and copy it manually.", "warn");
   }
 }
+
+// ------------------------------------------------------------ client branding
+
+function mix(hex, other, t) {
+  const a = hex.match(/\w\w/g).map((x) => parseInt(x, 16));
+  const b = other.match(/\w\w/g).map((x) => parseInt(x, 16));
+  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join("");
+}
+
+/** Apply a client's brand colour to buttons, links and highlights everywhere. */
+export function applyBrand(hex) {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex || "")) return;
+  const root = document.documentElement.style;
+  root.setProperty("--action", hex);
+  root.setProperty("--action-hover", mix(hex, "#000000", 0.18));
+  root.setProperty("--action-tint", mix(hex, "#ffffff", 0.88));
+}
+
+export function fileSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
+}

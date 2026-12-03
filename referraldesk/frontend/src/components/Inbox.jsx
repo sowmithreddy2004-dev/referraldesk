@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api.js";
 import {
-  Highlighted, Kbd, SOURCE_LABEL, SPECIALTIES, SourceTag, UrgencyTag, fullName, timeAgo, useToast,
+  Highlighted, Kbd, SOURCE_LABEL, SPECIALTIES, SourceTag, UrgencyTag, fileSize, fullName, timeAgo, useToast,
 } from "../ui.jsx";
 
 const TABS = [
@@ -221,6 +221,7 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
                   <div className="row-sub">
                     <SourceTag source={m.source} />
                     <span className="row-sender">{m.submitter?.org || m.sender || "Unknown sender"}</span>
+                    {m.attachments?.length > 0 && <span className="clip" title={`${m.attachments.length} file(s) attached`}>{m.attachments.length} file{m.attachments.length > 1 ? "s" : ""}</span>}
                     {m.status !== "Needs review" && <span className={`state state-${m.status.replace(" ", "-").toLowerCase()}`}>{m.status}</span>}
                   </div>
                 </div>
@@ -243,6 +244,40 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+/** Live ICD-10-CM search (National Library of Medicine). The chosen code goes into the referral notes. */
+function DiagnosisPicker({ value, onChange }) {
+  const [q, setQ] = useState("");
+  const [opts, setOpts] = useState([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2 || value) { setOpts([]); return; }
+    const t = setTimeout(() => api.icd10(q).then((r) => { setOpts(r.results); setOpen(true); }).catch(() => setOpts([])), 250);
+    return () => clearTimeout(t);
+  }, [q, value]);
+  return (
+    <div className="field dx">
+      <span>Diagnosis code <small className="muted">optional, ICD-10</small></span>
+      {value ? (
+        <div className="dx-chosen"><b>{value}</b><button type="button" className="btn btn-small btn-quiet" onClick={() => { onChange(""); setQ(""); }}>Change</button></div>
+      ) : (
+        <>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a symptom or condition, e.g. palpitations"
+            onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+          {open && opts.length > 0 && (
+            <ul className="options dx-options">
+              {opts.map((o) => (
+                <li key={o.code} onMouseDown={(e) => { e.preventDefault(); onChange(`${o.code} ${o.name}`); }}>
+                  <b>{o.code}</b><span>{o.name}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -285,6 +320,7 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
   useEffect(() => { if (m.patient_id && !patientId) setPatientId(m.patient_id); }, [m.patient_id]); // eslint-disable-line
   const [specialty, setSpecialty] = useState(m.specialty || "");
   const [urgency, setUrgency] = useState(m.urgency || "Routine");
+  const [diagnosis, setDiagnosis] = useState("");
   const pending = m.status === "Needs review";
   const canApprove = pending && patientId && specialty && !busy;
   const patient = patients.find((p) => p.id === patientId);
@@ -294,7 +330,7 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
     function onKey(e) {
       if (e.target.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
       if (document.querySelector(".scrim")) return;
-      if (e.key === "a" && canApprove) { e.preventDefault(); onApprove(m, { patient_id: patientId, specialty, urgency }); }
+      if (e.key === "a" && canApprove) { e.preventDefault(); onApprove(m, { patient_id: patientId, specialty, urgency, diagnosis: diagnosis || null }); }
       else if (e.key === "d" && pending && !busy) { e.preventDefault(); onDismiss(m); }
     }
     window.addEventListener("keydown", onKey);
@@ -330,6 +366,19 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
           <p className="original-text">
             <Highlighted text={m.body} patientName={m.patient_name} specialty={m.specialty} />
           </p>
+          {m.attachments?.length > 0 && (
+            <div className="files">
+              <h3>Attached files</h3>
+              <ul>
+                {m.attachments.map((a) => (
+                  <li key={a.id}>
+                    <a href={api.attachmentUrl(m.id, a.id)} target="_blank" rel="noreferrer">{a.file_name}</a>
+                    <span className="muted small">{fileSize(a.size_bytes)}{a.read_text ? ", text read for triage" : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="legend">
             <span><mark className="hl hl-pt">name</mark> patient</span>
             <span><mark className="hl hl-sp">words</mark> specialty</span>
@@ -371,6 +420,8 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
             </div>
           </fieldset>
 
+          {pending && <DiagnosisPicker value={diagnosis} onChange={setDiagnosis} />}
+
           <fieldset className="field">
             <legend>Urgency</legend>
             <div className="segmented segmented-urgency">
@@ -386,7 +437,7 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
         {pending ? (
           <>
             <button className="btn btn-primary" disabled={!canApprove}
-              onClick={() => onApprove(m, { patient_id: patientId, specialty, urgency })}>
+              onClick={() => onApprove(m, { patient_id: patientId, specialty, urgency, diagnosis: diagnosis || null })}>
               Create referral <Kbd>A</Kbd>
             </button>
             <button className="btn btn-quiet" disabled={busy} onClick={() => onDismiss(m)}>Dismiss <Kbd>D</Kbd></button>

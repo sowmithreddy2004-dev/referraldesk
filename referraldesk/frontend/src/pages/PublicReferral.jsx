@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api.js";
+import { applyBrand, fileSize } from "../ui.jsx";
 
 const EMPTY = {
   submitter_type: "clinic", submitter_name: "", submitter_org: "", submitter_email: "", submitter_phone: "",
@@ -16,6 +17,8 @@ export default function PublicReferral() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
+  const [files, setFiles] = useState([]);
+  const [uploadNote, setUploadNote] = useState(null);
 
   // Inside the website widget: tell the host page how tall we are, so its frame fits.
   // Measure the content, not the document: the document is at least as tall as the frame and would never shrink.
@@ -36,7 +39,7 @@ export default function PublicReferral() {
 
   useEffect(() => {
     document.title = "Send a referral";
-    api.intakeConfig().then(setCfg).catch(() => setCfg({ org_name: "Specialty referrals", specialties: [] }));
+    api.intakeConfig().then((c) => { setCfg(c); applyBrand(c.brand_color); }).catch(() => setCfg({ org_name: "Specialty referrals", specialties: [] }));
   }, []);
 
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
@@ -51,7 +54,14 @@ export default function PublicReferral() {
       for (const k of ["submitter_org", "submitter_email", "submitter_phone", "patient_dob", "specialty"]) if (!payload[k]) payload[k] = null;
       if (patientSelf) payload.submitter_org = null;
       if (site) payload.source_site = site;
-      setDone(await api.submitPublicReferral(payload));
+      const res = await api.submitPublicReferral(payload);
+      // Files go up one at a time after the request is saved; the tracking code authorises them.
+      const failed = [];
+      for (const file of files) {
+        try { await api.uploadPublicAttachment(res.tracking_id, file); } catch (err) { failed.push(`${file.name}: ${err.message}`); }
+      }
+      setUploadNote(files.length ? { sent: files.length - failed.length, failed } : null);
+      setDone(res);
       window.scrollTo(0, 0);
     } catch (err) {
       setError(err.message);
@@ -66,10 +76,16 @@ export default function PublicReferral() {
           <h1>{done.status === "Accepted" ? "Referral accepted" : "Referral sent"}</h1>
           <p>{done.message || "The referral team will review it shortly."}</p>
           <p>Keep this tracking code to check progress. It does not show any patient details.</p>
+          {uploadNote && (
+            <p className={uploadNote.failed.length ? "form-error" : "muted"}>
+              {uploadNote.sent} file{uploadNote.sent === 1 ? "" : "s"} attached.
+              {uploadNote.failed.length > 0 && ` Not attached: ${uploadNote.failed.join("; ")}`}
+            </p>
+          )}
           <div className="tracking-code">{done.tracking_id}</div>
           <div className="public-actions">
             <a className="btn btn-primary" href={link} target={embed ? "_blank" : undefined} rel="noreferrer">Track this referral</a>
-            <button className="btn btn-quiet" onClick={() => { setDone(null); setF({ ...EMPTY, submitter_type: f.submitter_type, submitter_name: f.submitter_name, submitter_org: f.submitter_org, submitter_email: f.submitter_email, submitter_phone: f.submitter_phone }); }}>
+            <button className="btn btn-quiet" onClick={() => { setDone(null); setFiles([]); setUploadNote(null); setF({ ...EMPTY, submitter_type: f.submitter_type, submitter_name: f.submitter_name, submitter_org: f.submitter_org, submitter_email: f.submitter_email, submitter_phone: f.submitter_phone }); }}>
               Send another referral
             </button>
           </div>
@@ -83,6 +99,7 @@ export default function PublicReferral() {
       {embed && (
         <div className="embed-head">
           <h1>Send a referral{cfg?.org_name ? ` to ${cfg.org_name}` : ""}</h1>
+          {cfg?.form_intro && <p className="muted">{cfg.form_intro}</p>}
           <p className="emergency">{cfg?.emergency_notice || "This form is not for emergencies. If this is a medical emergency, call 911."}</p>
         </div>
       )}
@@ -93,10 +110,11 @@ export default function PublicReferral() {
           <p>For referring clinicians, and for patients who want to see one of our specialists.</p>
           <ol className="next-steps">
             <li><b>We receive it.</b> You get a tracking code straight away.</li>
-            <li><b>A coordinator reviews it,</b> usually within one business day, and checks the patient's insurance network.</li>
+            <li><b>A coordinator reviews it,</b> usually within {cfg?.review_time || "one business day"}, and checks the patient's insurance network.</li>
             <li><b>We assign a specialist</b> and contact the patient to book.</li>
           </ol>
           <p className="emergency">{cfg?.emergency_notice || "This form is not for emergencies. If this is a medical emergency, call 911."}</p>
+          {cfg?.contact_phone && <p className="contact-line">Questions? Call <a href={`tel:${cfg.contact_phone}`}>{cfg.contact_phone}</a></p>}
           <a className="track-link" href="/track">Already sent one? Check its status</a>
         </aside>
       )}
@@ -163,6 +181,31 @@ export default function PublicReferral() {
           </fieldset>
         </fieldset>
 
+        <fieldset>
+          <legend>Files <span className="legend-note">optional</span></legend>
+          <label className="dropzone">
+            <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.gif,.doc,.docx,.txt,.rtf,.tif,.tiff"
+              onChange={(e) => {
+                const max = cfg?.max_files || 5, mb = cfg?.max_file_mb || 10;
+                const picked = [...files, ...e.target.files].slice(0, max);
+                const tooBig = picked.filter((x) => x.size > mb * 1048576);
+                if (tooBig.length) setError(`${tooBig.map((x) => x.name).join(", ")} ${tooBig.length > 1 ? "are" : "is"} over ${mb} MB`);
+                setFiles(picked.filter((x) => x.size <= mb * 1048576));
+                e.target.value = "";
+              }} />
+            <span><b>Add a referral letter, test results or images</b><br />
+              <span className="muted">PDF, photos, Word or text. Up to {cfg?.max_files || 5} files, {cfg?.max_file_mb || 10} MB each.</span></span>
+          </label>
+          {files.length > 0 && (
+            <ul className="picked">
+              {files.map((x, i) => (
+                <li key={i}><span>{x.name}</span><span className="muted small">{fileSize(x.size)}</span>
+                  <button type="button" className="btn btn-small btn-quiet" onClick={() => setFiles(files.filter((_, j) => j !== i))}>Remove</button></li>
+              ))}
+            </ul>
+          )}
+        </fieldset>
+
         {/* Honeypot: hidden from people, filled by bots */}
         <label className="hp" aria-hidden="true">Website<input tabIndex={-1} autoComplete="off" value={f.website} onChange={set("website")} /></label>
 
@@ -173,7 +216,7 @@ export default function PublicReferral() {
 
         {error && <p className="form-error" role="alert">{error}</p>}
 
-        <button className="btn btn-primary btn-large" disabled={sending}>{sending ? "Sending…" : "Send referral"}</button>
+        <button className="btn btn-primary btn-large" disabled={sending}>{sending ? (files.length ? "Sending files…" : "Sending…") : "Send referral"}</button>
       </form>
     </div>
   );

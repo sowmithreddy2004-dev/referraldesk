@@ -2,19 +2,23 @@
 import csv
 import io
 import json
+import os
+import urllib.parse
 import random
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 
 import ai
 from database import engine, get_db
+from gcs_storage import read_upload
 from matching import explain_providers
 from models import InboxMessage, Patient, Referral, ReferralEvent
 from referral_service import create_referral_record
+from settings import get_settings
 
 router = APIRouter()
 
@@ -25,8 +29,10 @@ def ensure_inbox_schema():
     """Create the inbox table if it is missing (idempotent). Alembic 0002 does the same for
     environments that run migrations; whichever runs first wins and the other is a no-op."""
     InboxMessage.__table__.create(bind=engine, checkfirst=True)
-    from models import ReferralPartner, ExternalSubmission, User, UserSession, ChatAction
-    for model in (ReferralPartner, ExternalSubmission, User, UserSession, ChatAction):
+    from models import (ReferralPartner, ExternalSubmission, User, UserSession, ChatAction, InboxAttachment,
+                        AppSetting, ProviderProfile)
+    for model in (ReferralPartner, ExternalSubmission, User, UserSession, ChatAction, InboxAttachment,
+                  AppSetting, ProviderProfile):
         model.__table__.create(bind=engine, checkfirst=True)
 
 
@@ -43,6 +49,7 @@ class ApproveIn(BaseModel):
     patient_id: Optional[str] = None
     specialty: Optional[str] = None
     urgency: Optional[str] = None
+    diagnosis: Optional[str] = None      # e.g. "R00.2 Palpitations" from the ICD-10 lookup
 
 
 def _out(m: InboxMessage) -> dict:
@@ -59,6 +66,8 @@ def _out(m: InboxMessage) -> dict:
         "flags": extra.get("flags", []), "duplicate_of": extra.get("duplicate_of"),
         "matched_by": extra.get("patient_matched_by"),
         "submitter": _submitter(m),
+        "attachments": [{"id": a.id, "file_name": a.file_name, "size_bytes": a.size_bytes,
+                         "read_text": bool(a.text_excerpt)} for a in m.attachments],
     }
 
 
@@ -71,6 +80,64 @@ def _submitter(m: InboxMessage):
             "partner": sub.partner.name if sub.partner else None, "tracking_id": sub.id,
             "patient": ({"first_name": sub.patient_first_name, "last_name": sub.patient_last_name,
                          "date_of_birth": sub.patient_dob} if sub.patient_first_name else None)}
+
+
+def copy_attachments_to_referral(db: Session, msg: InboxMessage):
+    """Give the referral a document for every file sent with the request (once each)."""
+    from models import InboxAttachment, ReferralDocument
+    have = {d.storage_path for d in db.query(ReferralDocument).filter(ReferralDocument.referral_id == msg.referral_id).all()}
+    for a in db.query(InboxAttachment).filter(InboxAttachment.inbox_message_id == msg.id).all():
+        if a.storage_path in have:
+            continue
+        db.add(ReferralDocument(referral_id=msg.referral_id, file_name=a.file_name, storage_path=a.storage_path,
+                                content_type=a.content_type))
+        db.add(ReferralEvent(referral_id=msg.referral_id, event_type="DOCUMENT_UPLOADED",
+                             detail=f"'{a.file_name}' attached by the sender ({msg.source.replace('_', ' ')})."))
+    db.commit()
+
+
+
+MEDIA_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+               ".gif": "image/gif", ".heic": "image/heic", ".tif": "image/tiff", ".tiff": "image/tiff",
+               ".txt": "text/plain; charset=utf-8", ".rtf": "application/rtf", ".doc": "application/msword",
+               ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
+def file_response(path: str, file_name: str):
+    """Serve a stored file safely: the type comes from the extension (never from the uploader), and the
+    browser is told not to guess or run it."""
+    try:
+        data = read_upload(path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="That file is no longer stored")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Couldn't read the file from storage. Try again shortly.")
+    ext = os.path.splitext(file_name)[1].lower()
+    media = MEDIA_TYPES.get(ext, "application/octet-stream")
+    inline = ext in (".pdf", ".jpg", ".jpeg", ".png", ".gif", ".txt")
+    quoted = urllib.parse.quote(file_name)
+    return Response(content=data, media_type=media, headers={
+        "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quoted}",
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"})
+
+
+@router.get("/api/inbox/{message_id}/attachments/{attachment_id}")
+def get_attachment(message_id: str, attachment_id: str, db: Session = Depends(get_db)):
+    from models import InboxAttachment
+    a = db.query(InboxAttachment).filter(InboxAttachment.id == attachment_id,
+                                         InboxAttachment.inbox_message_id == message_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return file_response(a.storage_path, a.file_name)
+
+
+@router.get("/api/documents/{document_id}")
+def get_document(document_id: str, db: Session = Depends(get_db)):
+    from models import ReferralDocument
+    d = db.query(ReferralDocument).filter(ReferralDocument.id == document_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return file_response(d.storage_path, d.file_name)
 
 
 # ------------------------------------------------------------------ core intake
@@ -86,7 +153,8 @@ async def process_message(db: Session, msg: InboxMessage, allow_auto=True,
     msg.urgency = result["urgency"]
     msg.confidence = result["confidence"]
     msg.ai_mode = result["ai_mode"]
-    msg.status = ai.decide(result)
+    cfg = get_settings(db)
+    msg.status = ai.decide(result, cfg["auto_create"], cfg["auto_create_threshold"])
     if msg.status == "Auto-created":
         ok, reason = allow_auto(result) if callable(allow_auto) else (bool(allow_auto), review_reason)
         if not ok:
@@ -125,7 +193,8 @@ async def ingest(db: Session, source: str, body: str, sender=None, subject=None,
 
 @router.get("/api/inbox")
 def list_inbox(status: Optional[str] = None, db: Session = Depends(get_db)):
-    q = db.query(InboxMessage).options(selectinload(InboxMessage.patient), selectinload(InboxMessage.submission))
+    q = db.query(InboxMessage).options(selectinload(InboxMessage.patient), selectinload(InboxMessage.submission),
+                                       selectinload(InboxMessage.attachments))
     if status:
         q = q.filter(InboxMessage.status == status)
     return [_out(m) for m in q.order_by(InboxMessage.received_at.desc()).limit(200).all()]
@@ -185,12 +254,15 @@ async def approve(message_id: str, payload: ApproveIn, db: Session = Depends(get
     note = f"[{msg.source}] {(json.loads(msg.extracted or '{}').get('summary') or msg.body)[:200]}"
     if urgency != "Routine":
         note += f" (urgency: {urgency})"
+    if payload.diagnosis:
+        note += f" Diagnosis: {payload.diagnosis.strip()[:120]}."
     ref = await create_referral_record(db, patient, spec, note, origin=f"{msg.source} inbox (approved)")
     msg.patient_id, msg.specialty, msg.urgency = patient.id, spec, urgency
     msg.referral_id = ref.id
     msg.status = "Approved"
     msg.handled_at = datetime.utcnow()
     db.commit()
+    copy_attachments_to_referral(db, msg)
     db.refresh(msg)
     return _out(msg)
 
@@ -295,7 +367,7 @@ async def simulate_intake(count: int = 6, db: Session = Depends(get_db)):
 @router.get("/api/ai/status")
 def ai_status():
     return {"provider": ai.provider(), "model": ai.AI_MODEL if ai.provider() != "rules" else None,
-            "auto_create": ai.AUTO_CREATE_ENABLED, "auto_create_threshold": ai.AUTO_CREATE_THRESHOLD,
+            "auto_create": get_settings()["auto_create"], "auto_create_threshold": get_settings()["auto_create_threshold"],
             "sources": SOURCES}
 
 
