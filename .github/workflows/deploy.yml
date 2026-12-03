@@ -16,8 +16,9 @@ env:
   DEPLOYMENT: backend
   IMAGE: us-central1-docker.pkg.dev/ee-vivekvardhan43862/referraldesk-repo/backend
   APP_URL: https://8-233-65-8.sslip.io
-  # SHA-256 of the one-time code needed to create the first admin account (the code itself is not stored here).
-  SETUP_CODE_SHA256: 161c0590fbf6c72a2d29dae80a016a2634abea012fc819fdec0f666d0a192c9a
+  # Empty: the first person to open the site creates the admin account, then setup closes.
+  # To require a one-time code instead, put the code's SHA-256 here.
+  SETUP_CODE_SHA256: ""
 
 jobs:
   deploy:

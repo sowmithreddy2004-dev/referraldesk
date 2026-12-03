@@ -5,13 +5,12 @@ people outside the office stay open: the public form (`/refer`), tracking (`/tra
 widget, the partner API and the email/fax/SMS webhooks.
 
 ## First run
-When the site has no accounts, opening it shows **Set up your account**. The first account is the admin.
-On the deployed site this needs a one-time **setup code**: the backend only stores its SHA-256
-(`SETUP_CODE_SHA256`, set by the deploy workflow), so the repository never contains the code itself.
-Once an account exists, setup is closed for good.
+When the site has no accounts, opening it shows **Set up your account**. The first person to fill it in
+becomes the admin, and setup is closed for good once that account exists. Create it as soon as the site is up.
 
-To issue a new code (for example on a fresh database), generate a long random string, put its SHA-256 in
-`SETUP_CODE_SHA256` in `.github/workflows/deploy.yml`, and deploy.
+Optional: to require a one-time **setup code** (for example on a fresh database on a public address), put the
+code's SHA-256 in `SETUP_CODE_SHA256` in `.github/workflows/deploy.yml` and deploy. Opening `/?setup=CODE`
+then fills the code in.
 
 ## Accounts
 - Click your name at the bottom of the sidebar to change your password, see the team, and (admins) add
