@@ -8,7 +8,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 import ai
 from database import engine, get_db
@@ -18,13 +18,16 @@ from referral_service import create_referral_record
 
 router = APIRouter()
 
-SOURCES = ["fax", "email", "portal", "phone", "ehr_fhir", "csv", "chat"]
+SOURCES = ["fax", "email", "portal", "phone", "ehr_fhir", "csv", "chat", "web_form", "partner_api", "sms"]
 
 
 def ensure_inbox_schema():
     """Create the inbox table if it is missing (idempotent). Alembic 0002 does the same for
     environments that run migrations; whichever runs first wins and the other is a no-op."""
     InboxMessage.__table__.create(bind=engine, checkfirst=True)
+    from models import ReferralPartner, ExternalSubmission
+    ReferralPartner.__table__.create(bind=engine, checkfirst=True)
+    ExternalSubmission.__table__.create(bind=engine, checkfirst=True)
 
 
 # ------------------------------------------------------------------ schemas
@@ -56,25 +59,41 @@ def _out(m: InboxMessage) -> dict:
         "patient_id": m.patient_id,
         "patient_name": f"{m.patient.first_name} {m.patient.last_name}" if m.patient else None,
         "referral_id": m.referral_id,
+        "handled_at": m.handled_at.isoformat() + "Z" if m.handled_at else None,
         "summary": extra.get("summary"), "missing": extra.get("missing", []),
         "flags": extra.get("flags", []), "duplicate_of": extra.get("duplicate_of"),
         "matched_by": extra.get("patient_matched_by"),
+        "submitter": _submitter(m),
     }
+
+
+def _submitter(m: InboxMessage):
+    sub = m.submission
+    if not sub:
+        return None
+    return {"type": sub.submitter_type, "name": sub.submitter_name, "org": sub.submitter_org,
+            "email": sub.submitter_email, "phone": sub.submitter_phone,
+            "partner": sub.partner.name if sub.partner else None, "tracking_id": sub.id}
 
 
 # ------------------------------------------------------------------ core intake
 
-async def process_message(db: Session, msg: InboxMessage) -> InboxMessage:
-    """Triage one stored message and, if safe, turn it into a referral automatically."""
+async def process_message(db: Session, msg: InboxMessage, allow_auto: bool = True,
+                          review_reason: str | None = None) -> InboxMessage:
+    """Triage one stored message and, if safe, turn it into a referral automatically.
+    allow_auto=False (unauthenticated outside channels) always leaves it for a coordinator."""
     result = await ai.triage(db, f"{msg.subject or ''}\n{msg.body}")
     msg.patient_id = result["patient_id"]
     msg.specialty = result["specialty"]
     msg.urgency = result["urgency"]
     msg.confidence = result["confidence"]
     msg.ai_mode = result["ai_mode"]
+    msg.status = ai.decide(result)
+    if not allow_auto and msg.status == "Auto-created":
+        msg.status = "Needs review"
+        result["flags"].append(review_reason or "Unverified outside sender: review before creating")
     msg.extracted = json.dumps({k: result[k] for k in
                                 ("summary", "missing", "flags", "duplicate_of", "patient_matched_by")})
-    msg.status = ai.decide(result)
     db.add(msg)
     db.commit()
 
@@ -89,7 +108,8 @@ async def process_message(db: Session, msg: InboxMessage) -> InboxMessage:
     return msg
 
 
-async def ingest(db: Session, source: str, body: str, sender=None, subject=None) -> InboxMessage:
+async def ingest(db: Session, source: str, body: str, sender=None, subject=None,
+                 allow_auto: bool = True, review_reason: str | None = None) -> InboxMessage:
     if source not in SOURCES:
         raise HTTPException(status_code=400, detail=f"source must be one of {SOURCES}")
     if not body or not body.strip():
@@ -98,14 +118,14 @@ async def ingest(db: Session, source: str, body: str, sender=None, subject=None)
                        status="New", received_at=datetime.utcnow())
     db.add(msg)
     db.commit()
-    return await process_message(db, msg)
+    return await process_message(db, msg, allow_auto=allow_auto, review_reason=review_reason)
 
 
 # ------------------------------------------------------------------ inbox endpoints
 
 @router.get("/api/inbox")
 def list_inbox(status: Optional[str] = None, db: Session = Depends(get_db)):
-    q = db.query(InboxMessage)
+    q = db.query(InboxMessage).options(selectinload(InboxMessage.patient), selectinload(InboxMessage.submission))
     if status:
         q = q.filter(InboxMessage.status == status)
     return [_out(m) for m in q.order_by(InboxMessage.received_at.desc()).limit(200).all()]

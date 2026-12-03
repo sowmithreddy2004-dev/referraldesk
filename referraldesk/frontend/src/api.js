@@ -3,7 +3,9 @@ const API_BASE = "/api";
 async function handle(res) {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `Request failed (${res.status})`);
+    let detail = body.detail;
+    if (Array.isArray(detail)) detail = detail.map((d) => d.msg).join("; ");
+    throw new Error(detail || `Request failed (${res.status})`);
   }
   return res.json();
 }
@@ -65,4 +67,30 @@ export const api = {
       body: JSON.stringify({ message, history }),
     }).then(handle),
   aiStatus: () => fetch(`${API_BASE}/ai/status`).then(handle),
+  matchExplanation: (id) => fetch(`${API_BASE}/referrals/${id}/match-explanation`).then(handle),
+
+  // ---- outside intake ----
+  intakeConfig: () => fetch(`${API_BASE}/public/intake-config`).then(handle),
+  submitPublicReferral: (payload) =>
+    fetch(`${API_BASE}/public/referrals`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(handle),
+  track: (code) => fetch(`${API_BASE}/public/track/${encodeURIComponent(code)}`).then(handle),
+  intakeSummary: () => fetch(`${API_BASE}/intake/summary`).then(handle),
+  listPartners: () => fetch(`${API_BASE}/partners`).then(handle),
+  createPartner: (payload) =>
+    fetch(`${API_BASE}/partners`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(handle),
+  rotatePartnerKey: (id) => fetch(`${API_BASE}/partners/${id}/rotate-key`, { method: "POST" }).then(handle),
+  updatePartner: (id, patch) =>
+    fetch(`${API_BASE}/partners/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then(handle),
 };

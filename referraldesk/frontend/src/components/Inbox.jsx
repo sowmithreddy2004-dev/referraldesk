@@ -1,111 +1,113 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api.js";
+import {
+  Highlighted, Kbd, SOURCE_LABEL, SPECIALTIES, SourceTag, UrgencyTag, fullName, timeAgo, useToast,
+} from "../ui.jsx";
 
-const SPECIALTIES = ["Cardiology", "Dermatology", "Orthopedics", "Endocrinology"];
-const SOURCE_LABEL = {
-  fax: "Fax", email: "Email", portal: "Patient portal", phone: "Voicemail",
-  ehr_fhir: "EHR (FHIR)", csv: "CSV import", chat: "Chat draft",
-};
+const TABS = [
+  { key: "review", label: "To review", match: (m) => m.status === "Needs review" },
+  { key: "done", label: "Handled", match: (m) => m.status === "Auto-created" || m.status === "Approved" },
+  { key: "dismissed", label: "Dismissed", match: (m) => m.status === "Dismissed" },
+  { key: "all", label: "All", match: () => true },
+];
+const URG_RANK = { Emergent: 0, Urgent: 1, Routine: 2 };
 
-function timeAgo(iso) {
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  return `${Math.floor(s / 3600)} h ago`;
-}
+const isReady = (m) => m.status === "Needs review" && m.patient_id && m.specialty && m.urgency !== "Emergent" && !m.duplicate_of;
 
-function InboxItem({ m, patients, onChanged }) {
-  const [patientId, setPatientId] = useState(m.patient_id || "");
-  const [specialty, setSpecialty] = useState(m.specialty || "");
+export default function Inbox({ items, patients, onChanged, onOpenReferral }) {
+  const toast = useToast();
+  const [tab, setTab] = useState("review");
+  const [source, setSource] = useState("");
+  const [q, setQ] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
+  const [checked, setChecked] = useState(new Set());
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
-  const pending = m.status === "Needs review";
+  const searchRef = useRef(null);
+  const fileRef = useRef(null);
+  const listRef = useRef(null);
 
-  async function act(fn) {
-    setBusy(true);
-    setErr(null);
-    try { await fn(); await onChanged(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  const shown = useMemo(() => {
+    const t = TABS.find((x) => x.key === tab);
+    const needle = q.trim().toLowerCase();
+    return items
+      .filter(t.match)
+      .filter((m) => !source || m.source === source)
+      .filter((m) => !needle || [m.body, m.sender, m.subject, m.patient_name, m.specialty, m.submitter?.org]
+        .some((x) => x && x.toLowerCase().includes(needle)))
+      .sort((a, b) => (tab === "review" ? (URG_RANK[a.urgency] ?? 2) - (URG_RANK[b.urgency] ?? 2) : 0)
+        || new Date(b.received_at) - new Date(a.received_at));
+  }, [items, tab, source, q]);
+
+  // Keep a valid selection: stay on the same item, else the first in the list.
+  useEffect(() => {
+    if (!shown.some((m) => m.id === selectedId)) setSelectedId(shown[0]?.id ?? null);
+  }, [shown, selectedId]);
+
+  const selected = shown.find((m) => m.id === selectedId) || null;
+  const idx = shown.findIndex((m) => m.id === selectedId);
+  const ready = shown.filter(isReady);
+  const sources = [...new Set(items.map((m) => m.source))];
+
+  function move(delta) {
+    const next = shown[Math.min(shown.length - 1, Math.max(0, idx + delta))];
+    if (next) {
+      setSelectedId(next.id);
+      listRef.current?.querySelector(`[data-id="${next.id}"]`)?.scrollIntoView({ block: "nearest" });
+    }
   }
 
-  const pct = Math.round((m.confidence || 0) * 100);
-  return (
-    <div className={`inbox-item ${m.urgency === "Emergent" ? "emergent" : ""}`}>
-      <div className="inbox-head">
-        <span className={`src-badge src-${m.source}`}>{SOURCE_LABEL[m.source] || m.source}</span>
-        <span className={`status-pill st-${m.status.replace(" ", "-").toLowerCase()}`}>{m.status}</span>
-        {m.urgency && m.urgency !== "Routine" && (
-          <span className={`urg urg-${m.urgency.toLowerCase()}`}>{m.urgency}</span>
-        )}
-        <span className="inbox-time">{timeAgo(m.received_at)}</span>
-      </div>
-      <div className="inbox-sender">{m.sender || "Unknown sender"}{m.subject ? ` · ${m.subject}` : ""}</div>
-      <p className="inbox-body">{m.body}</p>
+  function afterHandled(id) {
+    // Jump to the next item so the coordinator never has to click back into the queue.
+    const rest = shown.filter((m) => m.id !== id);
+    const next = rest[Math.min(idx, rest.length - 1)];
+    setSelectedId(next?.id ?? null);
+  }
 
-      <div className="inbox-read">
-        <div className="read-label">What the system understood</div>
-        <div className="read-grid">
-          <span>Patient</span><b>{m.patient_name || "Not identified"}</b>
-          <span>Specialty</span><b>{m.specialty || "Unclear"}</b>
-          <span>Confidence</span>
-          <b><span className="conf-bar"><i style={{ width: `${pct}%` }} /></span> {pct}% <small>({m.ai_mode === "claude" ? "Claude + rules" : m.ai_mode === "chat" ? "from chat" : "rules"})</small></b>
-        </div>
-        {m.flags.map((f) => <div key={f} className="flag">⚠ {f}</div>)}
-        {m.missing.map((f) => <div key={f} className="flag soft">• Missing: {f}</div>)}
-      </div>
+  async function approve(m, overrides) {
+    setBusy(true);
+    try {
+      const r = await api.approveInbox(m.id, overrides);
+      afterHandled(m.id);
+      toast(`Referral created for ${r.patient_name}`, "ok", { label: "Open", run: () => onOpenReferral(r.referral_id) });
+      await onChanged();
+    } catch (e) {
+      toast(e.message, "error");
+    } finally { setBusy(false); }
+  }
 
-      {pending && (
-        <div className="inbox-actions">
-          <select value={patientId} onChange={(e) => setPatientId(e.target.value)}>
-            <option value="">Select patient…</option>
-            {patients.map((p) => <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>)}
-          </select>
-          <select value={specialty} onChange={(e) => setSpecialty(e.target.value)}>
-            <option value="">Select specialty…</option>
-            {SPECIALTIES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <button className="btn" disabled={busy || !patientId || !specialty}
-            onClick={() => act(() => api.approveInbox(m.id, { patient_id: patientId, specialty }))}>
-            Approve and create referral
-          </button>
-          <button className="btn secondary" disabled={busy} onClick={() => act(() => api.dismissInbox(m.id))}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {m.referral_id && <div className="inbox-done">Referral created. It is on the board and being matched.</div>}
-      {err && <div className="flag">{err}</div>}
-    </div>
-  );
-}
+  async function dismiss(m) {
+    setBusy(true);
+    try {
+      await api.dismissInbox(m.id);
+      afterHandled(m.id);
+      toast("Request dismissed");
+      await onChanged();
+    } catch (e) {
+      toast(e.message, "error");
+    } finally { setBusy(false); }
+  }
 
-export default function Inbox({ onReferralsChanged }) {
-  const [items, setItems] = useState([]);
-  const [patients, setPatients] = useState([]);
-  const [filter, setFilter] = useState("Needs review");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState(null);
-  const fileRef = useRef(null);
-
-  const load = useCallback(async () => {
-    try { setItems(await api.listInbox()); } catch { /* shown by board banner */ }
-  }, []);
-
-  useEffect(() => {
-    load();
-    api.listPatients().then(setPatients).catch(() => {});
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
-  }, [load]);
-
-  async function changed() { await load(); onReferralsChanged(); }
+  async function approveChecked() {
+    const targets = shown.filter((m) => checked.has(m.id) && isReady(m));
+    if (!targets.length) return;
+    setBusy(true);
+    let ok = 0;
+    for (const m of targets) {
+      try { await api.approveInbox(m.id, {}); ok++; } catch { /* reported below */ }
+    }
+    setChecked(new Set());
+    toast(`${ok} referral${ok === 1 ? "" : "s"} created${ok < targets.length ? `, ${targets.length - ok} failed` : ""}`, ok < targets.length ? "warn" : "ok");
+    await onChanged();
+    setBusy(false);
+  }
 
   async function simulate() {
     setBusy(true);
     try {
       const r = await api.simulateIntake(6);
-      setNote(`${r.ingested} messages arrived from several channels: ${r.auto_created} became referrals automatically, ${r.needs_review} need your review.`);
-      await changed();
-    } finally { setBusy(false); }
+      toast(`${r.ingested} requests arrived: ${r.auto_created} became referrals, ${r.needs_review} need review`);
+      await onChanged();
+    } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
   }
 
   async function onCsv(e) {
@@ -114,54 +116,252 @@ export default function Inbox({ onReferralsChanged }) {
     setBusy(true);
     try {
       const r = await api.importCsv(f);
-      setNote(`Imported ${r.imported} rows: ${r["Auto-created"] || 0} auto-created, ${r["Needs review"] || 0} need review.`);
-      await changed();
-    } catch (err) { setNote(err.message); } finally { setBusy(false); e.target.value = ""; }
+      toast(`Imported ${r.imported} rows: ${r["Auto-created"] || 0} became referrals, ${r["Needs review"] || 0} need review`);
+      await onChanged();
+    } catch (err) { toast(err.message, "error"); } finally { setBusy(false); e.target.value = ""; }
   }
 
-  const tabs = ["Needs review", "Auto-created", "Approved", "Dismissed", "All"];
-  const count = (t) => (t === "All" ? items.length : items.filter((i) => i.status === t).length);
-  const shown = filter === "All" ? items : items.filter((i) => i.status === filter);
-  const bySource = items.reduce((a, i) => ({ ...a, [i.source]: (a[i.source] || 0) + 1 }), {});
+  // j/k/x and / here; a and d live in the review pane, which knows the edited values.
+  useEffect(() => {
+    function onKey(e) {
+      if (e.target.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector(".scrim")) return;
+      if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); move(1); }
+      else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+      else if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
+      else if (e.key === "x" && selected) toggle(selected.id);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function toggle(id) {
+    setChecked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  }
+
+  const reviewCount = items.filter((m) => m.status === "Needs review").length;
+  const checkedReady = shown.filter((m) => checked.has(m.id) && isReady(m)).length;
 
   return (
-    <div className="inbox-wrap">
-      <div className="inbox-toolbar">
+    <div className="page page-inbox">
+      <header className="page-head">
         <div>
-          <h2>Intake inbox</h2>
-          <div className="inbox-sub">
-            Referral requests arrive from every channel. High-confidence ones become referrals automatically;
-            anything unclear, urgent or duplicated waits for a coordinator.
-          </div>
+          <h1>Inbox</h1>
+          <p className="lede">
+            {reviewCount === 0 ? "Nothing waiting. New requests from every channel land here."
+              : `${reviewCount} request${reviewCount === 1 ? "" : "s"} waiting for you. Confident ones were turned into referrals on their own.`}
+          </p>
         </div>
-        <div className="topbar-actions">
+        <div className="head-actions">
           <input ref={fileRef} type="file" accept=".csv" hidden onChange={onCsv} />
-          <button className="btn secondary" disabled={busy} onClick={() => fileRef.current.click()}>Import CSV</button>
-          <button className="btn" disabled={busy} onClick={simulate}>{busy ? "Working…" : "Simulate incoming messages"}</button>
+          <button className="btn btn-quiet" disabled={busy} onClick={() => fileRef.current.click()}>Import CSV</button>
+          <button className="btn btn-quiet" disabled={busy} onClick={simulate}>Simulate incoming requests</button>
         </div>
-      </div>
+      </header>
 
-      {Object.keys(bySource).length > 0 && (
-        <div className="source-strip">
-          {Object.entries(bySource).map(([s, n]) => (
-            <span key={s} className={`src-badge src-${s}`}>{SOURCE_LABEL[s] || s}: {n}</span>
-          ))}
-        </div>
-      )}
-      {note && <div className="inbox-note">{note}</div>}
+      <div className="split">
+        <section className="queue" aria-label="Requests">
+          <div className="queue-tools">
+            <div className="tabs" role="tablist">
+              {TABS.map((t) => (
+                <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)}>
+                  {t.label} <span>{items.filter(t.match).length}</span>
+                </button>
+              ))}
+            </div>
+            <div className="queue-filters">
+              <input ref={searchRef} className="search" value={q} onChange={(e) => setQ(e.target.value)}
+                placeholder="Search" aria-label="Search the inbox"
+                onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.target.blur(); } }} />
+              <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by channel">
+                <option value="">All channels</option>
+                {sources.map((s) => <option key={s} value={s}>{SOURCE_LABEL[s] || s}</option>)}
+              </select>
+            </div>
+            {tab === "review" && ready.length > 0 && (
+              <div className="bulk">
+                <label>
+                  <input type="checkbox" checked={checkedReady === ready.length}
+                    onChange={(e) => setChecked(e.target.checked ? new Set(ready.map((m) => m.id)) : new Set())} />
+                  {ready.length} ready to approve: patient and specialty known
+                </label>
+                <button className="btn btn-small" disabled={busy || !checkedReady} onClick={approveChecked}>
+                  Approve {checkedReady || ""}
+                </button>
+              </div>
+            )}
+          </div>
 
-      <div className="inbox-tabs">
-        {tabs.map((t) => (
-          <button key={t} className={filter === t ? "on" : ""} onClick={() => setFilter(t)}>
-            {t} <span>{count(t)}</span>
-          </button>
-        ))}
-      </div>
+          <ul className="queue-list" ref={listRef}>
+            {shown.length === 0 && (
+              <li className="empty">
+                {tab === "review" ? "You're caught up. New requests will appear here as they arrive." : "No requests match these filters."}
+              </li>
+            )}
+            {shown.map((m) => (
+              <li key={m.id} data-id={m.id}
+                className={`row ${m.id === selectedId ? "row-on" : ""} rail-${(m.urgency || "Routine").toLowerCase()}`}
+                onClick={() => setSelectedId(m.id)}>
+                {m.status === "Needs review" && (
+                  <input type="checkbox" className="row-check" aria-label="Select" checked={checked.has(m.id)}
+                    disabled={!isReady(m)} title={isReady(m) ? "Select for bulk approval" : "Fill in patient and specialty first"}
+                    onClick={(e) => e.stopPropagation()} onChange={() => toggle(m.id)} />
+                )}
+                <div className="row-main">
+                  <div className="row-top">
+                    <b>{m.patient_name || "Patient unknown"}</b>
+                    <span className="row-time">{timeAgo(m.received_at)}</span>
+                  </div>
+                  <div className="row-mid">
+                    {m.specialty || "Specialty unclear"}
+                    <UrgencyTag urgency={m.urgency} />
+                  </div>
+                  <div className="row-sub">
+                    <SourceTag source={m.source} />
+                    <span className="row-sender">{m.submitter?.org || m.sender || "Unknown sender"}</span>
+                    {m.status !== "Needs review" && <span className={`state state-${m.status.replace(" ", "-").toLowerCase()}`}>{m.status}</span>}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
 
-      <div className="inbox-list">
-        {shown.length === 0 && <div className="inbox-empty">Nothing here. Use “Simulate incoming messages” to see intake from several channels.</div>}
-        {shown.map((m) => <InboxItem key={m.id + m.status} m={m} patients={patients} onChanged={changed} />)}
+        <section className="review" aria-label="Selected request">
+          {selected ? (
+            <Review key={selected.id} m={selected} patients={patients} busy={busy}
+              onApprove={approve} onDismiss={dismiss} onOpenReferral={onOpenReferral}
+              position={`${idx + 1} of ${shown.length}`} />
+          ) : (
+            <div className="review-empty">
+              <p>Select a request to review it.</p>
+              <p className="muted">Use <Kbd>J</Kbd> and <Kbd>K</Kbd> to move through the list.</p>
+            </div>
+          )}
+        </section>
       </div>
     </div>
+  );
+}
+
+function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, position }) {
+  const [patientId, setPatientId] = useState(m.patient_id || "");
+  const [specialty, setSpecialty] = useState(m.specialty || "");
+  const [urgency, setUrgency] = useState(m.urgency || "Routine");
+  const pending = m.status === "Needs review";
+  const canApprove = pending && patientId && specialty && !busy;
+  const patient = patients.find((p) => p.id === patientId);
+  const pct = Math.round((m.confidence || 0) * 100);
+
+  useEffect(() => {
+    function onKey(e) {
+      if (e.target.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector(".scrim")) return;
+      if (e.key === "a" && canApprove) { e.preventDefault(); onApprove(m, { patient_id: patientId, specialty, urgency }); }
+      else if (e.key === "d" && pending && !busy) { e.preventDefault(); onDismiss(m); }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  return (
+    <article className="review-card">
+      <header className="review-head">
+        <div>
+          <h2>{m.subject || "Referral request"}</h2>
+          <div className="review-meta">
+            <SourceTag source={m.source} />
+            <span>{m.sender || "Unknown sender"}</span>
+            <span className="muted">{new Date(m.received_at).toLocaleString()}</span>
+          </div>
+        </div>
+        <span className="muted position">{position}</span>
+      </header>
+
+      {m.submitter && (m.submitter.email || m.submitter.phone || m.submitter.name) && (
+        <div className="contact">
+          <span className="muted">Sent by</span>
+          <span>{[m.submitter.name, m.submitter.org].filter(Boolean).join(", ") || "Partner"}</span>
+          {m.submitter.email && <a href={`mailto:${m.submitter.email}`}>{m.submitter.email}</a>}
+          {m.submitter.phone && <a href={`tel:${m.submitter.phone}`}>{m.submitter.phone}</a>}
+        </div>
+      )}
+
+      <div className="review-grid">
+        <div className="original">
+          <h3>Message as received</h3>
+          <p className="original-text">
+            <Highlighted text={m.body} patientName={m.patient_name} specialty={m.specialty} />
+          </p>
+          <div className="legend">
+            <span><mark className="hl hl-pt">name</mark> patient</span>
+            <span><mark className="hl hl-sp">words</mark> specialty</span>
+            <span><mark className="hl hl-urg">words</mark> urgency</span>
+          </div>
+        </div>
+
+        <div className="reading">
+          <h3>What the system read</h3>
+          <div className="confidence" title="How sure the triage step is">
+            <div className="meter"><i style={{ width: `${pct}%` }} className={pct >= 85 ? "high" : pct >= 50 ? "mid" : "low"} /></div>
+            <span>{pct}% sure{m.matched_by ? `, patient matched by ${m.matched_by}` : ""}</span>
+          </div>
+
+          {(m.flags.length > 0 || m.missing.length > 0) && (
+            <ul className="flags">
+              {m.flags.map((f) => <li key={f} className="flag-hard">{f}</li>)}
+              {m.missing.map((f) => <li key={f} className="flag-soft">Missing: {f}</li>)}
+            </ul>
+          )}
+
+          <label className="field">
+            <span>Patient</span>
+            <select value={patientId} disabled={!pending} onChange={(e) => setPatientId(e.target.value)}>
+              <option value="">Choose a patient</option>
+              {patients.map((p) => <option key={p.id} value={p.id}>{fullName(p)}, born {p.date_of_birth}</option>)}
+            </select>
+            {patient?.insurance_plan && <small className="muted">{patient.insurance_plan.name} ({patient.insurance_plan.network_id})</small>}
+          </label>
+
+          <fieldset className="field">
+            <legend>Specialty</legend>
+            <div className="segmented segmented-grid">
+              {SPECIALTIES.map((s) => (
+                <button key={s} type="button" disabled={!pending} className={specialty === s ? "on" : ""} onClick={() => setSpecialty(s)}>{s}</button>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="field">
+            <legend>Urgency</legend>
+            <div className="segmented segmented-urgency">
+              {["Routine", "Urgent", "Emergent"].map((u) => (
+                <button key={u} type="button" disabled={!pending} className={`${urgency === u ? "on" : ""} u-${u.toLowerCase()}`} onClick={() => setUrgency(u)}>{u}</button>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      </div>
+
+      <footer className="review-actions">
+        {pending ? (
+          <>
+            <button className="btn btn-primary" disabled={!canApprove}
+              onClick={() => onApprove(m, { patient_id: patientId, specialty, urgency })}>
+              Create referral <Kbd>A</Kbd>
+            </button>
+            <button className="btn btn-quiet" disabled={busy} onClick={() => onDismiss(m)}>Dismiss <Kbd>D</Kbd></button>
+            {!canApprove && !busy && <span className="muted">Choose a patient and a specialty to create the referral.</span>}
+          </>
+        ) : m.referral_id ? (
+          <>
+            <span className="done-note">{m.status === "Auto-created" ? "Created automatically." : "Approved."} The referral is being matched to a provider.</span>
+            <button className="btn btn-quiet" onClick={() => onOpenReferral(m.referral_id)}>Open referral</button>
+          </>
+        ) : (
+          <span className="muted">Dismissed {m.handled_at ? timeAgo(m.handled_at) : ""}.</span>
+        )}
+      </footer>
+    </article>
   );
 }
