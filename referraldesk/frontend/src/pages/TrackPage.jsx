@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api.js";
+import { applyBrand } from "../ui.jsx";
 
 export default function TrackPage() {
   const initial = decodeURIComponent(window.location.pathname.split("/track/")[1] || "").trim();
@@ -21,7 +22,11 @@ export default function TrackPage() {
     } finally { setLoading(false); }
   }
 
-  useEffect(() => { document.title = "Referral status"; if (initial) look(initial); }, []); // eslint-disable-line
+  useEffect(() => {
+    document.title = "Referral status";
+    api.intakeConfig().then((c) => applyBrand(c.brand_color)).catch(() => {});
+    if (initial) look(initial);
+  }, []); // eslint-disable-line
 
   return (
     <div className="public public-track">

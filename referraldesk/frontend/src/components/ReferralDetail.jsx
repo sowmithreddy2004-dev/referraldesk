@@ -104,7 +104,10 @@ export default function ReferralDetail({ referralId, onClose, onChanged }) {
               {r.documents.length === 0 && <p className="muted">None attached.</p>}
               <ul className="docs">
                 {r.documents.map((d) => (
-                  <li key={d.id}><span>{d.file_name}</span><span className="muted">{new Date(d.uploaded_at).toLocaleDateString()}</span></li>
+                  <li key={d.id}>
+                    <a href={api.documentUrl(d.id)} target="_blank" rel="noreferrer">{d.file_name}</a>
+                    <span className="muted">{new Date(d.uploaded_at).toLocaleDateString()}</span>
+                  </li>
                 ))}
               </ul>
               <label className="btn btn-quiet btn-small file-btn">

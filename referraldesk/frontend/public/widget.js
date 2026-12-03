@@ -3,7 +3,7 @@
  *   <script src="https://YOUR-REFERRALDESK-SITE/widget.js" async></script>
  * Options (attributes on the script tag):
  *   data-label="Request a referral"   button text
- *   data-color="#1b5fc1"              button colour
+ *   data-color="#1b5fc1"              button colour (default: the brand colour in Settings)
  *   data-position="right" | "left"    corner for the floating button
  *   data-button="false"               no floating button (use inline or ReferralDesk.open())
  * Inline form: put <div data-referraldesk-form></div> where the form should appear.
@@ -18,7 +18,7 @@
   var attr = function (k, d) { var v = script.getAttribute("data-" + k); return v == null || v === "" ? d : v; };
   var cfg = {
     label: attr("label", "Request a referral"),
-    color: attr("color", "#1b5fc1"),
+    color: attr("color", ""),
     position: attr("position", "right") === "left" ? "left" : "right",
     button: attr("button", "true") !== "false",
   };
@@ -86,6 +86,13 @@
         ";color:#fff;border:0;border-radius:999px;padding:12px 20px;font:600 15px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.22);cursor:pointer;";
       b.onclick = open;
       document.body.appendChild(b);
+      // No colour given: use the client's brand colour from their ReferralDesk settings.
+      if (!cfg.color) {
+        b.style.background = "#1b5fc1";
+        fetch(origin + "/api/public/intake-config").then(function (r) { return r.json(); })
+          .then(function (c) { if (/^#[0-9a-fA-F]{6}$/.test(c.brand_color || "")) b.style.background = c.brand_color; })
+          .catch(function () {});
+      }
     }
   }
 

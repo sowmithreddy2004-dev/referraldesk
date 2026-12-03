@@ -230,10 +230,12 @@ async def triage(db: Session, text: str) -> dict:
     }
 
 
-def decide(result: dict) -> str:
+def decide(result: dict, enabled: bool | None = None, threshold: float | None = None) -> str:
     """Auto-create only when everything is known, confident, routine/urgent and not a duplicate."""
-    if (AUTO_CREATE_ENABLED and result["patient_id"] and result["specialty"]
-            and result["confidence"] >= AUTO_CREATE_THRESHOLD
+    enabled = AUTO_CREATE_ENABLED if enabled is None else enabled
+    threshold = AUTO_CREATE_THRESHOLD if threshold is None else threshold
+    if (enabled and result["patient_id"] and result["specialty"]
+            and result["confidence"] >= threshold
             and result["urgency"] != "Emergent" and not result["duplicate_of"]):
         return "Auto-created"
     return "Needs review"

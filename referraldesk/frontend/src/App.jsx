@@ -2,18 +2,22 @@ import React, { useCallback, useEffect, useState } from "react";
 import Inbox from "./components/Inbox.jsx";
 import Referrals from "./components/Referrals.jsx";
 import Channels from "./components/Channels.jsx";
+import Providers from "./components/Providers.jsx";
+import Settings from "./components/Settings.jsx";
 import ReferralDetail from "./components/ReferralDetail.jsx";
 import NewReferralForm from "./components/NewReferralForm.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
 import AccountDialog from "./components/AccountDialog.jsx";
 import SignIn from "./pages/SignIn.jsx";
 import { api } from "./api.js";
-import { Kbd, ToastProvider } from "./ui.jsx";
+import { Kbd, SOURCE_LABEL, ToastProvider, applyBrand, useToast } from "./ui.jsx";
 
 const VIEWS = [
   { key: "inbox", label: "Inbox", hint: "1" },
   { key: "referrals", label: "Referrals", hint: "2" },
-  { key: "channels", label: "Get referrals", hint: "3" },
+  { key: "providers", label: "Providers", hint: "3" },
+  { key: "channels", label: "Get referrals", hint: "4" },
+  { key: "settings", label: "Settings", hint: "5" },
 ];
 
 function viewFromHash() {
@@ -49,7 +53,10 @@ export default function App() {
 }
 
 function Shell({ user, onSignOut }) {
+  const toast = useToast();
   const [view, setView] = useState(viewFromHash);
+  const [brand, setBrand] = useState(null);
+  const seen = React.useRef(null);
   const [referrals, setReferrals] = useState([]);
   const [inbox, setInbox] = useState([]);
   const [patients, setPatients] = useState([]);
@@ -70,8 +77,23 @@ function Shell({ user, onSignOut }) {
     }
   }, []);
   const refreshInbox = useCallback(async () => {
-    try { setInbox(await api.listInbox()); } catch { /* covered by offline banner */ }
-  }, []);
+    try {
+      const items = await api.listInbox();
+      setInbox(items);
+      // Tell the coordinator when something new arrives, wherever they are in the app.
+      const ids = new Set(items.map((m) => m.id));
+      if (seen.current) {
+        const fresh = items.filter((m) => !seen.current.has(m.id) && m.source !== "chat");
+        if (fresh.length) {
+          const where = [...new Set(fresh.map((m) => SOURCE_LABEL[m.source] || m.source))].join(", ");
+          const auto = fresh.filter((m) => m.status === "Auto-created").length;
+          toast(`${fresh.length} new request${fresh.length > 1 ? "s" : ""} (${where})${auto ? `, ${auto} already became a referral` : ""}`,
+            "ok", { label: "Show", run: () => { window.location.hash = "inbox"; } });
+        }
+      }
+      seen.current = ids;
+    } catch { /* covered by offline banner */ }
+  }, [toast]);
   const refreshPatients = useCallback(() => api.listPatients().then(setPatients).catch(() => {}), []);
   const refreshAll = useCallback(() => Promise.all([refreshReferrals(), refreshInbox()]), [refreshReferrals, refreshInbox]);
 
@@ -79,6 +101,7 @@ function Shell({ user, onSignOut }) {
     refreshAll();
     refreshPatients();
     api.aiStatus().then(setAiStatus).catch(() => {});
+    api.settings().then((b) => { setBrand(b); applyBrand(b.brand_color); }).catch(() => {});
     // Poll so work done by the background matcher and new outside requests appear on their own.
     const t = setInterval(() => { if (!document.hidden) refreshAll(); }, 4000);
     return () => clearInterval(t);
@@ -101,7 +124,9 @@ function Shell({ user, onSignOut }) {
       if (showNew || selectedId || showAccount) return;
       if (e.key === "1") go("inbox");
       else if (e.key === "2") go("referrals");
-      else if (e.key === "3") go("channels");
+      else if (e.key === "3") go("providers");
+      else if (e.key === "4") go("channels");
+      else if (e.key === "5") go("settings");
       else if (e.key === "n") { e.preventDefault(); setShowNew(true); }
       else if (e.key === "?") setShowHelp((s) => !s);
       else if (e.key === "c") { e.preventDefault(); setChatOpen(true); }
@@ -120,11 +145,13 @@ function Shell({ user, onSignOut }) {
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
-          <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-            <rect x="1" y="1" width="24" height="24" rx="7" fill="none" stroke="currentColor" strokeWidth="2" />
-            <path d="M7 13h7m0 0-3-3m3 3-3 3M17 8v10" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span>ReferralDesk</span>
+          {brand?.logo_url ? <img src={brand.logo_url} alt="" className="brand-logo" /> : (
+            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+              <rect x="1" y="1" width="24" height="24" rx="7" fill="none" stroke="currentColor" strokeWidth="2" />
+              <path d="M7 13h7m0 0-3-3m3 3-3 3M17 8v10" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+          <span title={brand?.org_name}>{brand?.org_name || "ReferralDesk"}</span>
         </div>
 
         <button className="new-btn" onClick={() => setShowNew(true)}>
@@ -170,6 +197,8 @@ function Shell({ user, onSignOut }) {
           <Referrals referrals={referrals} onOpen={setSelectedId} onChanged={refreshReferrals} />
         )}
         {view === "channels" && <Channels onChanged={refreshAll} />}
+        {view === "providers" && <Providers />}
+        {view === "settings" && <Settings user={user} onSaved={(b) => { setBrand(b); applyBrand(b.brand_color); }} />}
       </main>
 
       <ChatPanel open={chatOpen} setOpen={setChatOpen} user={user} onChanged={refreshAll}
@@ -193,7 +222,7 @@ function Shell({ user, onSignOut }) {
 
 function HelpOverlay({ onClose }) {
   const rows = [
-    ["Anywhere", [["1 2 3", "Inbox, Referrals, Get referrals"], ["N", "New referral"], ["C", "Ask the assistant"], ["?", "Show or hide this list"]]],
+    ["Anywhere", [["1 2 3 4 5", "Inbox, Referrals, Providers, Get referrals, Settings"], ["N", "New referral"], ["C", "Ask the assistant"], ["?", "Show or hide this list"]]],
     ["Inbox", [["J K", "Next or previous request"], ["A", "Create the referral"], ["D", "Dismiss"], ["X", "Select for bulk approval"], ["/", "Search the inbox"]]],
     ["Referrals", [["/", "Search referrals"], ["B T", "Board or table view"]]],
   ];
