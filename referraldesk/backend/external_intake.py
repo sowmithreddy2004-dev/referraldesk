@@ -45,7 +45,10 @@ PUBLIC_RATE_LIMIT = int(os.getenv("PUBLIC_RATE_LIMIT", "10"))       # submission
 # (settings.public_auto_create); see the verified() check in public_referral.
 MAX_FILES = 5
 MAX_FILE_MB = 10
-ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".gif", ".doc", ".docx", ".txt", ".rtf", ".tif", ".tiff"}
+ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".gif", ".webp", ".doc", ".docx", ".txt", ".rtf", ".tif", ".tiff",
+               ".mp3", ".wav", ".m4a", ".ogg", ".webm", ".amr"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".ogg", ".webm", ".amr"}
+TRANSCRIBE_URL = os.getenv("TRANSCRIBE_URL", "")  # the Whisper service, e.g. http://transcriber:9100
 UPLOAD_WINDOW_HOURS = 2
 INBOUND_CHANNELS = {"email": "email", "fax": "fax", "sms": "sms"}
 
@@ -198,7 +201,42 @@ async def public_attachment(tracking_id: str, request: Request, file: UploadFile
     return await save_attachment(db, sub.inbox_message, file)
 
 
-async def save_attachment(db: Session, msg: InboxMessage, file: UploadFile) -> dict:
+async def transcribe(data: bytes, name: str) -> str | None:
+    """Speech to text with the open-source Whisper model (our transcriber service). None if unavailable."""
+    if not TRANSCRIBE_URL:
+        return None
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=180.0) as c:
+            r = await c.post(f"{TRANSCRIBE_URL}/transcribe", files={"file": (name, data)})
+        if r.status_code == 200:
+            text = " ".join((r.json().get("text") or "").split())
+            return text[:6000] or None
+    except Exception:
+        pass
+    return None
+
+
+async def read_contents(data: bytes, ext: str, name: str) -> tuple[str | None, str | None]:
+    """(text, how) for any attachment: PDF text layer, Claude vision for scans and photos, Whisper for audio."""
+    if ext == ".pdf":
+        text = _pdf_text(data)
+        if text and len(text) > 40:
+            return text, "pdf"
+        text = await ai.read_file(data, ext)
+        return (text, "claude") if text else (None, None)
+    if ext in ai.IMAGE_TYPES:
+        text = await ai.read_file(data, ext)
+        return (text, "claude") if text else (None, None)
+    if ext in AUDIO_EXT:
+        text = await transcribe(data, name)
+        return (text, "whisper") if text else (None, None)
+    if ext == ".txt":
+        return data[:6000].decode("utf-8", errors="replace"), "text"
+    return None, None
+
+
+async def save_attachment(db: Session, msg: InboxMessage, file: UploadFile, known_text: str | None = None) -> dict:
     name = safe_name(file.filename)
     ext = os.path.splitext(name)[1].lower()
     if ext not in ALLOWED_EXT:
@@ -211,15 +249,16 @@ async def save_attachment(db: Session, msg: InboxMessage, file: UploadFile) -> d
     if not data:
         raise HTTPException(status_code=400, detail=f"{name} is empty")
     path = save_upload(f"inbox/{msg.id}/{secrets.token_hex(4)}-{name}", io.BytesIO(data), file.content_type)
+    text, how = (known_text, "whisper") if known_text else await read_contents(data, ext, name)
     att = InboxAttachment(inbox_message_id=msg.id, file_name=name, content_type=file.content_type,
-                          size_bytes=len(data), storage_path=path, text_excerpt=_pdf_text(data) if ext == ".pdf" else None)
+                          size_bytes=len(data), storage_path=path, text_excerpt=text)
     db.add(att)
     db.commit()
     if msg.referral_id:
         copy_attachments_to_referral(db, msg)
     elif msg.status == "Needs review" and att.text_excerpt and (not msg.patient_id or not msg.specialty):
         await _retriage_with_attachments(db, msg)
-    return {"id": att.id, "file_name": att.file_name, "size_bytes": att.size_bytes}
+    return {"id": att.id, "file_name": att.file_name, "size_bytes": att.size_bytes, "read_by": how}
 
 
 def _pdf_text(data: bytes) -> str | None:
@@ -345,8 +384,10 @@ async def inbound(channel: str, token: str, request: Request, db: Session = Depe
     """Point an inbound-mail parser, fax-to-text service or SMS gateway here.
     Understands SendGrid/Mailgun inbound parse fields, Twilio SMS fields and plain JSON
     ({"from", "subject", "text"})."""
+    if channel == "voicemail":  # same address pattern, handled by the voicemail route below
+        return await inbound_voicemail(token, request, db)
     if channel not in INBOUND_CHANNELS:
-        raise HTTPException(status_code=404, detail="Channel must be email, fax or sms")
+        raise HTTPException(status_code=404, detail="Channel must be email, fax, sms or voicemail")
     partner = _partner_by_token(db, token)
     _rate_limit(f"inbound:{partner.id}", 600)
     ctype = request.headers.get("content-type", "")
@@ -358,8 +399,11 @@ async def inbound(channel: str, token: str, request: Request, db: Session = Depe
     subject = data.get("subject") or data.get("Subject")
     text = (data.get("stripped-text") or data.get("text") or data.get("body-plain") or data.get("Body")
             or data.get("body") or "")
+    has_files = "json" not in ctype and any(hasattr(v, "filename") and hasattr(v, "read") for v in data.values())
     if not str(text).strip():
-        raise HTTPException(status_code=400, detail="No message text found (expected text, body-plain or Body)")
+        if not has_files:
+            raise HTTPException(status_code=400, detail="No message text found (expected text, body-plain or Body)")
+        text = f"{channel.capitalize()} received with no covering text; see the attached file(s)."
     msg = await ingest(db, INBOUND_CHANNELS[channel], str(text), _clean(str(sender)), _clean(subject),
                        allow_auto=bool(partner.trusted),
                        review_reason="Partner is not marked trusted: review before creating")
@@ -376,6 +420,63 @@ async def inbound(channel: str, token: str, request: Request, db: Session = Depe
                 except HTTPException as e:
                     skipped.append(e.detail)
     return {"ok": True, "tracking_id": sub.id, "inbox_status": msg.status, "attachments": saved, "skipped": skipped}
+
+
+async def voicemail_to_inbox(db: Session, audio: bytes, filename: str, caller: str, allow_auto,
+                             partner: ReferralPartner | None = None) -> InboxMessage:
+    transcript = await transcribe(audio, filename)
+    body = (f"Voicemail from {caller}: {transcript}" if transcript
+            else f"Voicemail from {caller}. It couldn't be transcribed automatically; listen to the attached recording.")
+    msg = await ingest(db, "phone", body, f"Voicemail: {caller}", "Voicemail", allow_auto=allow_auto,
+                       review_reason="Voicemail from a partner who isn't trusted: review before creating")
+    if partner:
+        _record(db, msg, "voicemail", partner, submitter_type="partner", submitter_org=partner.name,
+                submitter_phone=caller if caller and caller[0] in "+0123456789" else None)
+    up = UploadFile(file=io.BytesIO(audio), filename=filename)
+    await save_attachment(db, msg, up, known_text=transcript)
+    db.refresh(msg)
+    return msg
+
+
+@router.post("/api/inbound/voicemail/{token}")
+async def inbound_voicemail(token: str, request: Request, db: Session = Depends(get_db)):
+    """Point a phone system's voicemail/recording webhook here (Twilio: RecordingUrl + From), or post the
+    audio file as 'audio'. The recording is transcribed with Whisper and lands in the inbox."""
+    partner = _partner_by_token(db, token)
+    _rate_limit(f"inbound:{partner.id}", 600)
+    form = dict(await request.form())
+    caller = str(form.get("From") or form.get("from") or form.get("caller") or "unknown caller")[:60]
+    audio, filename = None, "voicemail.mp3"
+    if hasattr(form.get("audio"), "read"):
+        audio = await form["audio"].read(MAX_FILE_MB * 1024 * 1024 + 1)
+        filename = safe_name(form["audio"].filename or filename)
+    elif form.get("RecordingUrl"):
+        url = str(form["RecordingUrl"])
+        if not url.startswith("https://api.twilio.com/"):  # only fetch from Twilio, never arbitrary addresses
+            raise HTTPException(status_code=400, detail="RecordingUrl must be a Twilio recording")
+        import httpx
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as c:
+            r = await c.get(url + ("" if url.endswith((".mp3", ".wav")) else ".mp3"))
+        if r.status_code != 200:
+            raise HTTPException(status_code=502, detail="Couldn't download the recording")
+        audio = r.content
+    if not audio or len(audio) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(status_code=400, detail=f"Send the recording as 'audio' (up to {MAX_FILE_MB} MB) or a Twilio RecordingUrl")
+    msg = await voicemail_to_inbox(db, audio, filename, caller, bool(partner.trusted), partner)
+    return {"ok": True, "inbox_status": msg.status, "transcribed": not msg.body.endswith("attached recording.")}
+
+
+@router.post("/api/inbox/voicemail")
+async def upload_voicemail(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """A coordinator adds a voicemail recording by hand; it's transcribed and triaged like any request."""
+    ext = os.path.splitext(safe_name(file.filename))[1].lower()
+    if ext not in AUDIO_EXT:
+        raise HTTPException(status_code=400, detail="Choose an audio file (mp3, wav, m4a, ogg, webm or amr)")
+    audio = await file.read(MAX_FILE_MB * 1024 * 1024 + 1)
+    if len(audio) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(status_code=400, detail=f"Recordings up to {MAX_FILE_MB} MB")
+    msg = await voicemail_to_inbox(db, audio, safe_name(file.filename), "uploaded recording", True)
+    return _out(msg)
 
 
 # ------------------------------------------------------------------ 5. partner management

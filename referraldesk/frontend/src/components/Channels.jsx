@@ -187,6 +187,7 @@ function PartnerSetup({ p, onRotate, onPatch }) {
     ["Email", `${base}/inbound/email/${p.inbound_token}`, "Set as the inbound-parse webhook (SendGrid, Mailgun) for an address such as referrals@yourdomain"],
     ["Fax", `${base}/inbound/fax/${p.inbound_token}`, "Set as the delivery webhook in your fax-to-text service"],
     ["Text message", `${base}/inbound/sms/${p.inbound_token}`, "Set as the incoming-message webhook on your SMS number (Twilio and similar)"],
+    ["Voicemail", `${base}/inbound/voicemail/${p.inbound_token}`, "Set as the recording webhook on your phone line (Twilio sends RecordingUrl), or post the audio as 'audio'. Calls are transcribed with Whisper."],
   ];
   const curl = `curl -X POST ${base}/partner/referrals \\
   -H "X-API-Key: <their key>" -H "Content-Type: application/json" \\

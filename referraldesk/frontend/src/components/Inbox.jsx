@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api.js";
+import DraftDialog from "./DraftDialog.jsx";
 import {
   Highlighted, Kbd, SOURCE_LABEL, SPECIALTIES, SourceTag, UrgencyTag, fileSize, fullName, timeAgo, useToast,
 } from "../ui.jsx";
@@ -26,6 +27,7 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
   const [busy, setBusy] = useState(false);
   const searchRef = useRef(null);
   const fileRef = useRef(null);
+  const vmRef = useRef(null);
   const listRef = useRef(null);
 
   const shown = useMemo(() => {
@@ -112,6 +114,19 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
     } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
   }
 
+  async function onVoicemail(e) {
+    const f = e.target.files[0];
+    if (!f) return;
+    setBusy(true);
+    try {
+      const r = await api.uploadVoicemail(f);
+      toast(r.body.includes("listen to the attached recording") ? "Voicemail added. It couldn't be transcribed, so listen to it in the request."
+        : `Voicemail transcribed${r.patient_name ? ` (${r.patient_name})` : ""}`);
+      await onChanged();
+      setSelectedId(r.id);
+    } catch (err) { toast(err.message, "error"); } finally { setBusy(false); e.target.value = ""; }
+  }
+
   async function onCsv(e) {
     const f = e.target.files[0];
     if (!f) return;
@@ -156,6 +171,8 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
         </div>
         <div className="head-actions">
           <input ref={fileRef} type="file" accept=".csv" hidden onChange={onCsv} />
+          <input ref={vmRef} type="file" accept=".mp3,.wav,.m4a,.ogg,.webm,.amr,audio/*" hidden onChange={onVoicemail} />
+          <button className="btn btn-quiet" disabled={busy} onClick={() => vmRef.current.click()}>Add a voicemail</button>
           <button className="btn btn-quiet" disabled={busy} onClick={() => fileRef.current.click()}>Import CSV</button>
           <button className="btn btn-quiet" disabled={busy} onClick={simulate}>Simulate incoming requests</button>
         </div>
@@ -316,6 +333,7 @@ function NewPatient({ m, onAdded }) {
 }
 
 function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPatientAdded, position }) {
+  const [drafting, setDrafting] = useState(false);
   const [patientId, setPatientId] = useState(m.patient_id || "");
   useEffect(() => { if (m.patient_id && !patientId) setPatientId(m.patient_id); }, [m.patient_id]); // eslint-disable-line
   const [specialty, setSpecialty] = useState(m.specialty || "");
@@ -373,7 +391,11 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
                 {m.attachments.map((a) => (
                   <li key={a.id}>
                     <a href={api.attachmentUrl(m.id, a.id)} target="_blank" rel="noreferrer">{a.file_name}</a>
-                    <span className="muted small">{fileSize(a.size_bytes)}{a.read_text ? ", text read for triage" : ""}</span>
+                    <span className="muted small">{fileSize(a.size_bytes)}{a.read_text ? ", read for triage" : ""}</span>
+                    {/\.(mp3|wav|m4a|ogg|webm)$/i.test(a.file_name) && <audio controls preload="none" src={api.attachmentUrl(m.id, a.id)} />}
+                    {a.text && (
+                      <details className="read-text"><summary>What was read from it</summary><p>{a.text}</p></details>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -441,6 +463,9 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
               Create referral <Kbd>A</Kbd>
             </button>
             <button className="btn btn-quiet" disabled={busy} onClick={() => onDismiss(m)}>Dismiss <Kbd>D</Kbd></button>
+            {(m.missing.length > 0 || !patientId || !specialty) && (
+              <button className="btn btn-quiet" onClick={() => setDrafting(true)}>Ask for missing details</button>
+            )}
             {!canApprove && !busy && <span className="muted">Choose a patient and a specialty to create the referral.</span>}
           </>
         ) : m.referral_id ? (
@@ -452,6 +477,7 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
           <span className="muted">Dismissed {m.handled_at ? timeAgo(m.handled_at) : ""}.</span>
         )}
       </footer>
+      {drafting && <DraftDialog title="Ask the sender for missing details" load={() => api.draftForInbox(m.id)} onClose={() => setDrafting(false)} />}
     </article>
   );
 }

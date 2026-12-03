@@ -65,3 +65,13 @@ in `chat_actions` and written into the referral's history with the person's name
 
 **Privacy:** with Claude connected, request text and patient names go to Anthropic. Use a Business Associate
 Agreement (or Claude through your cloud provider) before real patient data.
+
+## More AI features
+| Feature | How it works | Needs |
+|---|---|---|
+| Reading scanned faxes and photos | Images and image-only PDFs are sent to Claude (vision) to be transcribed; the text fills in a missing patient or specialty and is shown under the file ("What was read from it"). | Claude key |
+| Voicemail transcription | Recordings (webhook `POST /api/inbound/voicemail/<token>` with Twilio `RecordingUrl` or an `audio` file, or **Add a voicemail** in the inbox) are transcribed by the open-source Whisper model in the `transcriber` service (`faster-whisper`, `base.en`, CPU). The transcript becomes the request text; the audio is attached and playable. | `transcriber` deployment (`k8s/70-transcriber.yaml`, `TRANSCRIBE_URL`) |
+| Drafted messages | **Ask for missing details** (inbox) and **Draft update to the referrer / patient** (referral). Claude writes them from the facts when connected, otherwise templates. Copy, open in your email app, or send. | Sending from the app needs `SMTP_HOST` (+ `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`) |
+| Smarter matching | Score out of 100: availability 30, wait time 30, distance 25, patient preferences 15 (language, provider gender, telehealth). Skips providers who aren't taking new patients or are beyond the patient's travel limit. Every part is shown in the referral drawer. | Set wait time, languages etc. on Providers; preferences on the referral |
+| At-risk referrals | Flags referrals that won't match on their own, have waited over a day, are due soon, or sit with a provider who has a long wait or stopped taking patients. Shown on cards, in the summary and via the assistant. | – |
+| Daily summary | **Daily summary** screen (today, 7 or 30 days): volumes by channel, outcomes, time to a provider, busiest senders, at-risk list, and a written summary by Claude. Emailed to admins daily at `DAILY_SUMMARY_HOUR` (UTC) when email is set up. | Claude key for the written part |

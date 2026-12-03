@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import InsurancePlan, Provider, ProviderProfile, Referral, ReferralStatus
+from models import InsurancePlan, Provider, ProviderCapacity, ProviderProfile, Referral, ReferralStatus
 
 router = APIRouter()
 
@@ -167,7 +167,11 @@ def _provider_out(db: Session, p: Provider) -> dict:
     prof = db.query(ProviderProfile).filter(ProviderProfile.provider_id == p.id).first()
     active = db.query(Referral).filter(Referral.matched_provider_id == p.id,
                                        Referral.status != ReferralStatus.COMPLETED).count()
+    cap = db.query(ProviderCapacity).filter(ProviderCapacity.provider_id == p.id).first()
     return {"id": p.id, "name": p.name, "specialty": p.specialty,
+            "wait_days": cap.wait_days if cap else None, "accepts_new": bool(cap.accepts_new) if cap else True,
+            "languages": cap.languages if cap else None, "gender": cap.gender if cap else None,
+            "telehealth": bool(cap.telehealth) if cap else False,
             "network_ids": [n for n in p.network_ids.split(",") if n and n != "NONE"],
             "availability_score": p.availability_score, "active_referrals": active,
             "npi": prof.npi if prof else None, "address": prof.address if prof else None,
@@ -184,6 +188,12 @@ def provider_directory(db: Session = Depends(get_db)):
 class ProviderPatch(BaseModel):
     network_ids: Optional[list[str]] = None
     availability_score: Optional[int] = Field(None, ge=0, le=10)
+    wait_days: Optional[int] = Field(None, ge=0, le=365)
+    clear_wait: bool = False
+    accepts_new: Optional[bool] = None
+    languages: Optional[str] = Field(None, max_length=120)
+    gender: Optional[str] = Field(None, pattern="^(female|male|other|)$")
+    telehealth: Optional[bool] = None
 
 
 @router.patch("/api/provider-directory/{provider_id}")
@@ -196,6 +206,19 @@ def update_provider(provider_id: str, payload: ProviderPatch, db: Session = Depe
         p.network_ids = ",".join(n for n in payload.network_ids if n in valid) or "NONE"
     if payload.availability_score is not None:
         p.availability_score = payload.availability_score
+    capf = ("wait_days", "accepts_new", "languages", "gender", "telehealth")
+    if any(getattr(payload, f) is not None for f in capf) or payload.clear_wait:
+        cap = db.query(ProviderCapacity).filter(ProviderCapacity.provider_id == p.id).first()
+        if not cap:
+            cap = ProviderCapacity(provider_id=p.id, accepts_new=True, telehealth=False)
+            db.add(cap)
+        if payload.clear_wait:
+            cap.wait_days = None
+        for f in capf:
+            v = getattr(payload, f)
+            if v is not None:
+                setattr(cap, f, (v.strip() or None) if isinstance(v, str) else v)
+        cap.updated_at = datetime.utcnow()
     db.commit()
     return _provider_out(db, p)
 

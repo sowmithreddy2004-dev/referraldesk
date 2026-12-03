@@ -93,6 +93,24 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     }).then(handle),
+  atRisk: () => fetch(`${API_BASE}/insights/at-risk`).then(handle),
+  summary: (days = 1) => fetch(`${API_BASE}/reports/summary?days=${days}`).then(handle),
+  draftForInbox: (id) => post(`${API_BASE}/inbox/${id}/draft-message`, { kind: "missing_info" }),
+  draftForReferral: (id, audience) => post(`${API_BASE}/referrals/${id}/draft-message`, { kind: "status_update", audience }),
+  sendMessage: (payload) => post(`${API_BASE}/messages/send`, payload),
+  rematch: (id) => post(`${API_BASE}/referrals/${id}/rematch`, {}),
+  preferences: (patientId) => fetch(`${API_BASE}/patients/${patientId}/preferences`).then(handle),
+  savePreferences: (patientId, prefs) =>
+    fetch(`${API_BASE}/patients/${patientId}/preferences`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(prefs),
+    }).then(handle),
+  uploadVoicemail: (file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return fetch(`${API_BASE}/inbox/voicemail`, { method: "POST", body: fd }).then(handle);
+  },
   testAi: () => post(`${API_BASE}/settings/test-ai`, {}),
   providerDirectory: () => fetch(`${API_BASE}/provider-directory`).then(handle),
   updateProvider: (id, patch) =>

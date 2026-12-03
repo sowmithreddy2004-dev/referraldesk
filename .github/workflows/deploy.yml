@@ -61,7 +61,7 @@ jobs:
           case "$COMMIT_MSG" in *"[simulate-failure]"*) SIM=true;; esac
           echo "Simulate failure: $SIM"
           C=$(kubectl -n "$NAMESPACE" get deploy "$DEPLOYMENT" -o jsonpath='{.spec.template.spec.containers[0].name}')
-          kubectl -n "$NAMESPACE" patch deploy "$DEPLOYMENT" -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$C\",\"image\":\"$IMAGE:$GITHUB_SHA\",\"env\":[{\"name\":\"APP_VERSION\",\"value\":\"$GITHUB_SHA\"},{\"name\":\"SIMULATE_READINESS_FAILURE\",\"value\":\"$SIM\"},{\"name\":\"SETUP_CODE_SHA256\",\"value\":\"$SETUP_CODE_SHA256\"}]}]}}}}"
+          kubectl -n "$NAMESPACE" patch deploy "$DEPLOYMENT" -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$C\",\"image\":\"$IMAGE:$GITHUB_SHA\",\"env\":[{\"name\":\"APP_VERSION\",\"value\":\"$GITHUB_SHA\"},{\"name\":\"SIMULATE_READINESS_FAILURE\",\"value\":\"$SIM\"},{\"name\":\"SETUP_CODE_SHA256\",\"value\":\"$SETUP_CODE_SHA256\"},{\"name\":\"TRANSCRIBE_URL\",\"value\":\"http://transcriber:9100\"}]}]}}}}"
           kubectl -n "$NAMESPACE" rollout status "deploy/$DEPLOYMENT" --timeout=90s
 
       - name: Health check new version
@@ -90,6 +90,18 @@ jobs:
           H=$(curl -s -o /dev/null -w '%{http_code}' "$APP_URL/")
           echo "frontend health: $H"
           [ "$H" = "200" ]
+
+      # Optional: voicemail transcription service. A failure here never blocks or rolls back the app;
+      # without it, voicemails still arrive, just without a transcript.
+      - name: Build and deploy transcriber (Whisper)
+        continue-on-error: true
+        run: |
+          TIMAGE="${IMAGE%/backend}/transcriber"
+          docker build -f referraldesk/transcriber/Dockerfile -t "$TIMAGE:$GITHUB_SHA" referraldesk
+          docker push "$TIMAGE:$GITHUB_SHA"
+          kubectl -n "$NAMESPACE" apply -f referraldesk/k8s/70-transcriber.yaml
+          kubectl -n "$NAMESPACE" set image deploy/transcriber "transcriber=$TIMAGE:$GITHUB_SHA"
+          kubectl -n "$NAMESPACE" rollout status deploy/transcriber --timeout=180s || kubectl -n "$NAMESPACE" describe pods -l app=transcriber | tail -20
 
       - name: Roll back to previous version
         if: failure() && steps.deploy.conclusion != 'skipped'

@@ -22,7 +22,8 @@ export default function Providers() {
       <header className="page-head">
         <div>
           <h1>Providers</h1>
-          <p className="lede">Specialists that referrals are matched to. Add real ones from the national NPI Registry, then set which insurance networks they take.</p>
+          <p className="lede">Specialists that referrals are matched to. Add real ones from the national NPI Registry, then set the networks they take,
+            how soon they can see someone, and who they suit best. Matching uses all of it.</p>
         </div>
       </header>
 
@@ -36,7 +37,7 @@ export default function Providers() {
       </div>
       <div className="table-wrap">
         <table className="table table-static">
-          <thead><tr><th>Provider</th><th>Specialty</th><th>Networks taken</th><th>Availability</th><th>Active referrals</th></tr></thead>
+          <thead><tr><th>Provider</th><th>Specialty</th><th>Networks taken</th><th>Capacity</th><th>Fit</th><th>Active</th></tr></thead>
           <tbody>
             {shown.map((p) => (
               <tr key={p.id}>
@@ -58,10 +59,29 @@ export default function Providers() {
                   </div>
                   {p.network_ids.length === 0 && <div className="text-late small">Takes no network yet: can't be matched</div>}
                 </td>
-                <td>
-                  <select value={p.availability_score} onChange={(e) => patch(p, { availability_score: Number(e.target.value) })} aria-label="Availability">
-                    {Array.from({ length: 11 }, (_, i) => <option key={i} value={i}>{i}/10</option>)}
-                  </select>
+                <td className="cap">
+                  <label>Availability
+                    <select value={p.availability_score} onChange={(e) => patch(p, { availability_score: Number(e.target.value) })}>
+                      {Array.from({ length: 11 }, (_, i) => <option key={i} value={i}>{i}/10</option>)}
+                    </select>
+                  </label>
+                  <label>Wait (days)
+                    <input type="number" min="0" max="365" defaultValue={p.wait_days ?? ""} placeholder="?"
+                      onBlur={(e) => { const v = e.target.value; if (String(v) !== String(p.wait_days ?? "")) patch(p, v === "" ? { clear_wait: true } : { wait_days: Number(v) }); }} />
+                  </label>
+                  <label className="toggle"><input type="checkbox" checked={p.accepts_new} onChange={(e) => patch(p, { accepts_new: e.target.checked })} /> Taking new patients</label>
+                </td>
+                <td className="cap">
+                  <label>Languages
+                    <input defaultValue={p.languages || ""} placeholder="English, Spanish"
+                      onBlur={(e) => { if (e.target.value !== (p.languages || "")) patch(p, { languages: e.target.value }); }} />
+                  </label>
+                  <label>Gender
+                    <select value={p.gender || ""} onChange={(e) => patch(p, { gender: e.target.value })}>
+                      <option value="">Not set</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label className="toggle"><input type="checkbox" checked={p.telehealth} onChange={(e) => patch(p, { telehealth: e.target.checked })} /> Telehealth</label>
                 </td>
                 <td>{p.active_referrals}</td>
               </tr>

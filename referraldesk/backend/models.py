@@ -265,3 +265,29 @@ class ProviderProfile(Base):
     imported_at = Column(DateTime, default=datetime.utcnow)
 
     provider = relationship("Provider")
+
+
+class ProviderCapacity(Base):
+    """What matching needs to know beyond specialty and network: how soon they can see someone, and fit."""
+    __tablename__ = "provider_capacity"
+
+    provider_id = Column(String, ForeignKey("providers.id"), primary_key=True)
+    wait_days = Column(Integer, nullable=True)          # days to the next new-patient appointment
+    accepts_new = Column(Boolean, nullable=False, default=True)
+    languages = Column(String, nullable=True)           # comma-separated, e.g. "English,Spanish"
+    gender = Column(String, nullable=True)              # female | male | other
+    telehealth = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PatientPreference(Base):
+    """What the patient asked for: used to rank providers, never to exclude in-network care silently."""
+    __tablename__ = "patient_preferences"
+
+    patient_id = Column(String, ForeignKey("patients.id"), primary_key=True)
+    language = Column(String, nullable=True)
+    provider_gender = Column(String, nullable=True)     # female | male
+    max_distance_km = Column(Integer, nullable=True)
+    telehealth_ok = Column(Boolean, nullable=False, default=False)
+    notes = Column(String, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow)

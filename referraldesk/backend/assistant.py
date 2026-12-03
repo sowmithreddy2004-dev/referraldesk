@@ -29,7 +29,8 @@ router = APIRouter()
 
 SPECIALTIES = ai.SPECIALTIES
 STATUSES = ["New", "Matching", "Scheduled", "Completed", "Overdue"]
-VIEWS = {"inbox": "inbox", "referrals": "referrals", "board": "referrals", "table": "referrals",
+VIEWS = {"inbox": "inbox", "referrals": "referrals", "board": "referrals", "table": "referrals", "summary": "summary",
+         "daily summary": "summary", "providers": "providers", "settings": "settings",
          "channels": "channels", "partners": "channels", "get referrals": "channels", "form": "channels"}
 
 
@@ -421,6 +422,73 @@ def tool_bulk_update_status(db, user=None, from_status=None, to_status=None, spe
                     f"Change {len(rows)} {specialty + ' ' if specialty else ''}referral{'s' if len(rows) != 1 else ''} from {fs} to {ts}")
 
 
+def tool_at_risk(db, **_):
+    from insights import at_risk
+    rows = at_risk(db)
+    return {"count": len(rows), "referrals": [{"id": r["referral_id"], "patient": r["patient"], "specialty": r["specialty"],
+                                               "status": r["status"], "level": r["level"], "why": r["reasons"]} for r in rows[:15]]}
+
+
+def tool_daily_summary(db, days=1, **_):
+    from insights import build_summary, template_summary
+    s = build_summary(db, max(1, min(int(days or 1), 31)))
+    return {"summary": template_summary(s), "figures": {k: s[k] for k in ("requests", "referrals", "by_specialty", "top_senders")},
+            "navigate": {"view": "summary", "label": "Open daily summary"}}
+
+
+def tool_set_patient_preference(db, user=None, patient_name=None, language=None, provider_gender=None,
+                                max_distance_km=None, telehealth_ok=None, **_):
+    p, err = _one_patient(db, patient_name)
+    if err:
+        return {"error": err}
+    change = {k: v for k, v in {"language": language, "provider_gender": (provider_gender or "").lower() or None,
+                                "max_distance_km": max_distance_km, "telehealth_ok": telehealth_ok}.items() if v is not None}
+    if change.get("provider_gender") not in (None, "female", "male"):
+        return {"error": "Provider gender preference can be female or male"}
+    if not change:
+        return {"error": "What's the preference: language, provider gender, maximum distance or telehealth?"}
+    words = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in change.items())
+    return _propose(db, user, "set_preference", {"patient_id": p.id, **change},
+                    f"Save {_name(p)}'s preferences ({words}) and find providers again for their open referrals")
+
+
+def tool_update_provider_capacity(db, user=None, provider_name=None, wait_days=None, accepts_new=None,
+                                  languages=None, gender=None, telehealth=None, **_):
+    from models import Provider
+    hits = [p for p in db.query(Provider).all() if provider_name and provider_name.lower().replace("dr.", "").strip() in p.name.lower()]
+    if len(hits) != 1:
+        return {"error": "Which provider? " + ", ".join(p.name for p in db.query(Provider).all()[:20])}
+    change = {k: v for k, v in {"wait_days": wait_days, "accepts_new": accepts_new, "languages": languages,
+                                "gender": gender, "telehealth": telehealth}.items() if v is not None}
+    if not change:
+        return {"error": "What changed: wait time, taking new patients, languages, gender or telehealth?"}
+    words = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in change.items())
+    return _propose(db, user, "provider_capacity", {"provider_id": hits[0].id, **change}, f"Update {hits[0].name}: {words}")
+
+
+def tool_rematch(db, user=None, patient_name=None, specialty=None, **_):
+    r, err = _pick_referral(db, patient_name, specialty)
+    if err:
+        return {"error": err}
+    return _propose(db, user, "rematch", {"referral_id": r.id},
+                    f"Find a provider again for {_name(r.patient)}'s {r.specialty_requested} referral")
+
+
+def tool_draft_message(db, user=None, patient_name=None, specialty=None, audience="referrer", purpose="status_update", **_):
+    """Returns a draft for the user to send; nothing is sent from here."""
+    import asyncio as _a  # noqa: F401
+    if purpose == "missing_info":
+        m, err = _inbox_for(db, None, patient_name or "next")
+        if err:
+            return {"error": err}
+        return {"draft_for": "inbox", "inbox_id": m.id, "navigate": {"view": "inbox", "label": "Open the request to send it"}}
+    r, err = _pick_referral(db, patient_name, specialty, include_completed=True)
+    if err:
+        return {"error": err}
+    return {"draft_for": "referral", "referral_id": r.id, "audience": audience,
+            "navigate": {"referral_id": r.id, "label": "Open referral to draft and send"}}
+
+
 def tool_navigate(db, view=None, patient_name=None, specialty=None, **_):
     if patient_name:
         p, err = _one_patient(db, patient_name)
@@ -433,20 +501,24 @@ def tool_navigate(db, view=None, patient_name=None, specialty=None, **_):
     v = VIEWS.get(str(view or "").lower())
     if not v:
         return {"error": "I can open the inbox, referrals or get-referrals screen."}
-    return {"navigate": {"view": v, "label": {"inbox": "Inbox", "referrals": "Referrals", "channels": "Get referrals"}[v]}}
+    return {"navigate": {"view": v, "label": {"inbox": "Inbox", "referrals": "Referrals", "channels": "Get referrals",
+                                              "summary": "Daily summary", "providers": "Providers", "settings": "Settings"}[v]}}
 
 
 READ_TOOLS = {"get_stats": tool_get_stats, "search_referrals": tool_search_referrals,
               "referral_details": tool_referral_details, "list_inbox": tool_list_inbox,
               "explain_matching": tool_explain_matching, "find_patient": tool_find_patient,
               "list_partners": tool_list_partners, "intake_summary": tool_intake_summary, "navigate": tool_navigate,
-              "list_providers": tool_list_providers}
+              "list_providers": tool_list_providers, "at_risk": tool_at_risk, "daily_summary": tool_daily_summary,
+              "draft_message": tool_draft_message}
 CHANGE_TOOLS = {"create_referral": tool_create_referral, "approve_inbox": tool_approve_inbox,
                 "approve_ready_inbox": tool_approve_ready, "dismiss_inbox": tool_dismiss_inbox,
                 "update_referral_status": tool_update_referral_status, "add_partner": tool_add_partner,
                 "set_partner": tool_set_partner, "add_referral_note": tool_add_referral_note,
                 "assign_provider": tool_assign_provider, "update_inbox_request": tool_update_inbox_request,
-                "reopen_inbox": tool_reopen_inbox, "bulk_update_status": tool_bulk_update_status}
+                "reopen_inbox": tool_reopen_inbox, "bulk_update_status": tool_bulk_update_status,
+                "set_patient_preference": tool_set_patient_preference,
+                "update_provider_capacity": tool_update_provider_capacity, "rematch": tool_rematch}
 
 _S = {"type": "string"}
 TOOL_SCHEMAS = [
@@ -471,6 +543,12 @@ TOOL_SCHEMAS = [
     {"name": "assign_provider", "description": "Assign a specific provider to a patient's referral and mark it Scheduled.", "input_schema": {"type": "object", "properties": {"patient_name": _S, "specialty": _S, "provider_name": _S}, "required": ["patient_name", "provider_name"]}},
     {"name": "update_inbox_request", "description": "Correct an inbox request before approval: set its patient (set_patient), specialty or urgency.", "input_schema": {"type": "object", "properties": {"inbox_id": _S, "patient_name": {"type": "string", "description": "patient currently on the request, to find it"}, "set_patient": _S, "specialty": {"type": "string", "enum": SPECIALTIES}, "urgency": {"type": "string", "enum": ["Routine", "Urgent", "Emergent"]}}}},
     {"name": "reopen_inbox", "description": "Put a dismissed inbox request back for review.", "input_schema": {"type": "object", "properties": {"inbox_id": _S, "patient_name": _S}}},
+    {"name": "at_risk", "description": "Open referrals likely to stall, with the reasons (no eligible provider, waiting too long, due soon, long provider wait).", "input_schema": {"type": "object", "properties": {}}},
+    {"name": "daily_summary", "description": "Summary of the last N days: requests by channel and outcome, referrals created/matched/completed, average time to a provider, busiest senders, referrals at risk.", "input_schema": {"type": "object", "properties": {"days": {"type": "integer"}}}},
+    {"name": "draft_message", "description": "Open the right place to draft an email: purpose missing_info (chaser to the sender of an inbox request) or status_update (to the referrer or patient of a referral). The draft is written in the app; nothing is sent automatically.", "input_schema": {"type": "object", "properties": {"patient_name": _S, "specialty": _S, "audience": {"type": "string", "enum": ["referrer", "patient"]}, "purpose": {"type": "string", "enum": ["missing_info", "status_update"]}}}},
+    {"name": "set_patient_preference", "description": "Save a patient's preferences used in matching (language, provider gender, maximum distance in km, telehealth ok) and re-match their open referrals.", "input_schema": {"type": "object", "properties": {"patient_name": _S, "language": _S, "provider_gender": {"type": "string", "enum": ["female", "male"]}, "max_distance_km": {"type": "integer"}, "telehealth_ok": {"type": "boolean"}}, "required": ["patient_name"]}},
+    {"name": "update_provider_capacity", "description": "Update a provider's wait time in days, whether they accept new patients, languages, gender or telehealth.", "input_schema": {"type": "object", "properties": {"provider_name": _S, "wait_days": {"type": "integer"}, "accepts_new": {"type": "boolean"}, "languages": _S, "gender": {"type": "string", "enum": ["female", "male", "other"]}, "telehealth": {"type": "boolean"}}, "required": ["provider_name"]}},
+    {"name": "rematch", "description": "Find a provider again for a patient's referral (after preferences or capacity changed).", "input_schema": {"type": "object", "properties": {"patient_name": _S, "specialty": _S}, "required": ["patient_name"]}},
     {"name": "bulk_update_status", "description": "Change the status of every referral with one status (optionally one specialty) to another.", "input_schema": {"type": "object", "properties": {"from_status": {"type": "string", "enum": STATUSES}, "to_status": {"type": "string", "enum": STATUSES}, "specialty": _S}, "required": ["from_status", "to_status"]}},
 ]
 
@@ -479,7 +557,8 @@ SYSTEM = (
     "application for them. Whatever they ask, work it out with the tools: answer questions about referrals, the "
     "intake inbox, patients, providers, partners and channels; and carry out instructions such as approving or "
     "correcting inbox requests, creating referrals, changing statuses (one or in bulk), assigning providers, adding "
-    "notes, and managing partners. Chain several tools when a request needs it (for example look up the inbox, then "
+    "notes, managing partners, patient preferences and provider capacity, re-matching, finding referrals at risk, the "
+    "daily summary and drafting emails. Chain several tools when a request needs it (for example look up the inbox, then "
     "approve the right items). Use tools for every fact and never invent patients, referrals or providers. If a "
     "request is ambiguous (two patients match, or no specialty given), ask one short question instead of guessing. "
     "{mode} "
@@ -735,6 +814,53 @@ async def rules_chat(db, user, message, actions, auto=False):
         return reply(f"{pname}'s plan is in network {r.get('patient_network')}, and no {spec} provider accepts it, so the referral stays in Matching. "
                      "Options: add an in-network provider, or ask the patient about out-of-network care.")
 
+    # ---- at risk / summary
+    if re.search(r"\b(at risk|stall|stuck referrals|falling behind|need(?:s)? attention|problems?)\b", low) and not patient:
+        res = await run("at_risk")
+        if not res["count"]:
+            return reply("Nothing looks at risk right now.")
+        lines = [f"• {r['patient']}, {r['specialty']} ({r['status']}): {r['why'][0]}" for r in res["referrals"][:8]]
+        return reply(f"{res['count']} referral(s) at risk:\n" + "\n".join(lines))
+    if re.search(r"\b(daily summary|summary of (?:today|the day|yesterday|the week)|report|how did (?:we|today) go|this week)\b", low):
+        days = 7 if "week" in low else 1
+        res = await run("daily_summary", days=days)
+        return reply(res["summary"])
+
+    # ---- preferences: "Maria prefers a female doctor who speaks Spanish, within 20 km"
+    if patient and re.search(r"\b(prefers?|preference|wants? a|speaks?|within \d+ ?km|telehealth|video visit)\b", low) \
+            and not re.search(r"\b(refer|approve|dismiss)\b", low):
+        lang = re.search(r"\b(?:speaks?|in)\s+(spanish|english|vietnamese|mandarin|chinese|arabic|french|hindi|tagalog|korean|portuguese|russian)\b", low)
+        gender = "female" if re.search(r"\b(female|woman)\b", low) else "male" if re.search(r"\b(male|man)\b", low) else None
+        km = re.search(r"within\s+(\d+)\s*(km|kilometers|miles|mi)\b", low)
+        dist = None
+        if km:
+            dist = int(km.group(1)) * (1.6 if km.group(2) in ("miles", "mi") else 1)
+        return proposed(await run("set_patient_preference", patient_name=pname, language=lang.group(1).capitalize() if lang else None,
+                                  provider_gender=gender, max_distance_km=int(dist) if dist else None,
+                                  telehealth_ok=True if re.search(r"telehealth|video", low) else None))
+
+    # ---- provider capacity: "Dr. Kim's wait is 45 days" / "Dr. Cole isn't taking new patients"
+    m = re.search(r"\b(?:dr\.?|doctor)\s+([a-z][a-z-]+)(?:'s)?", low)
+    if m and re.search(r"\b(wait|waiting|not taking|isn't taking|is not taking|stopped taking|taking new|accepting|full)\b", low):
+        wd = re.search(r"(\d+)\s*(day|week)", low)
+        wait = int(wd.group(1)) * (7 if wd.group(2) == "week" else 1) if wd else None
+        accepts = False if re.search(r"not taking|isn't taking|stopped taking|not accepting|is full|\bfull\b", low) else (True if re.search(r"taking new|accepting new", low) else None)
+        return proposed(await run("update_provider_capacity", provider_name=m.group(1), wait_days=wait, accepts_new=accepts))
+
+    # ---- rematch
+    if patient and re.search(r"\b(re-?match|find (?:a |another |a new )?(?:provider|doctor|specialist)|another provider|different provider)\b", low):
+        return proposed(await run("rematch", patient_name=pname, specialty=spec))
+
+    # ---- drafts
+    if re.search(r"\b(draft|write|email|message|chase|chaser|follow up|follow-up)\b", low) and re.search(r"\b(sender|referrer|patient|update|missing|chase)\b", low):
+        purpose = "missing_info" if re.search(r"missing|chase|more info|details", low) else "status_update"
+        res = await run("draft_message", patient_name=pname, specialty=spec, purpose=purpose,
+                        audience="patient" if re.search(r"\bto (?:the )?patient\b|\bpatient update\b", low) else "referrer")
+        if res.get("error"):
+            return reply(res["error"])
+        return reply("Open it below and press " + ("\u201cAsk for missing details\u201d" if purpose == "missing_info" else "\u201cDraft update\u201d")
+                     + ". The draft is written for you to check, then send from your email.")
+
     # ---- providers
     if re.search(r"\b(providers?|doctors?|specialists?)\b", low) and not patient:
         res = await run("list_providers", specialty=spec)
@@ -916,7 +1042,55 @@ async def _execute(db: Session, a: ChatAction, user: dict) -> dict:
         db.commit()
         return {"text": f"Changed {n} referral{'s' if n != 1 else ''} to {p['status']}.",
                 "navigate": {"view": "referrals", "label": "Open referrals"}}
+    if a.kind == "set_preference":
+        from models import PatientPreference
+        pref = db.query(PatientPreference).filter(PatientPreference.patient_id == p["patient_id"]).first()
+        if not pref:
+            pref = PatientPreference(patient_id=p["patient_id"], telehealth_ok=False)
+            db.add(pref)
+        for k in ("language", "provider_gender", "max_distance_km", "telehealth_ok"):
+            if k in p:
+                setattr(pref, k, p[k])
+        db.commit()
+        n = await _rematch_open(db, p["patient_id"], who)
+        return {"text": f"Preferences saved; {n} open referral(s) are being matched again."}
+    if a.kind == "provider_capacity":
+        from models import ProviderCapacity, Provider
+        cap = db.query(ProviderCapacity).filter(ProviderCapacity.provider_id == p["provider_id"]).first()
+        if not cap:
+            cap = ProviderCapacity(provider_id=p["provider_id"], accepts_new=True, telehealth=False)
+            db.add(cap)
+        for k in ("wait_days", "accepts_new", "languages", "gender", "telehealth"):
+            if k in p:
+                setattr(cap, k, p[k])
+        cap.updated_at = datetime.utcnow()
+        db.commit()
+        prov = db.query(Provider).filter(Provider.id == p["provider_id"]).first()
+        return {"text": f"Updated {prov.name}.", "navigate": {"view": "providers", "label": "Open providers"}}
+    if a.kind == "rematch":
+        from queue_worker import enqueue_job
+        r = db.query(Referral).filter(Referral.id == p["referral_id"]).first()
+        r.matched_provider_id, r.status = None, ReferralStatus.MATCHING
+        db.add(ReferralEvent(referral_id=r.id, event_type="REMATCH_REQUESTED", detail=f"{who} asked for a new match via the assistant."))
+        db.commit()
+        await enqueue_job({"type": "MATCH_REFERRAL", "referral_id": r.id})
+        return {"text": f"Finding a provider again for {_name(r.patient)}'s {r.specialty_requested} referral.",
+                "navigate": {"referral_id": r.id, "label": "Open referral"}}
     raise HTTPException(status_code=400, detail="Unknown action")
+
+
+async def _rematch_open(db, patient_id, who) -> int:
+    from queue_worker import enqueue_job
+    n = 0
+    for r in db.query(Referral).filter(Referral.patient_id == patient_id,
+                                       Referral.status.in_([ReferralStatus.NEW, ReferralStatus.MATCHING, ReferralStatus.SCHEDULED])).all():
+        r.matched_provider_id, r.status = None, ReferralStatus.MATCHING
+        db.add(ReferralEvent(referral_id=r.id, event_type="REMATCH_REQUESTED", detail=f"Preferences changed by {who}; matching again."))
+        n += 1
+    db.commit()
+    for r in db.query(Referral).filter(Referral.patient_id == patient_id, Referral.status == ReferralStatus.MATCHING).all():
+        await enqueue_job({"type": "MATCH_REFERRAL", "referral_id": r.id})
+    return n
 
 
 async def apply_action(db: Session, a: ChatAction, user: dict) -> dict:
