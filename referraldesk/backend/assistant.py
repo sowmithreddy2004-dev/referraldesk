@@ -13,7 +13,7 @@ import json
 import re
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -1108,6 +1108,20 @@ async def apply_action(db: Session, a: ChatAction, user: dict) -> dict:
     a.result = json.dumps({k: v for k, v in out.items() if k != "secret"})  # never store keys
     db.commit()
     return out
+
+
+@router.post("/api/assistant/transcribe")
+async def transcribe_speech(file: UploadFile = File(...), _: dict = Depends(current_user)):
+    """Voice input for browsers without built-in speech recognition: a short recording, turned into
+    text by the Whisper service, which the chat then sends like a typed message."""
+    import external_intake
+    audio = await file.read(10 * 1024 * 1024 + 1)
+    if not audio or len(audio) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Record up to a couple of minutes")
+    text = await external_intake.transcribe(audio, file.filename or "speech.webm")
+    if not text:
+        raise HTTPException(status_code=503, detail="Voice transcription isn't available right now. Type your message instead.")
+    return {"text": text}
 
 
 @router.post("/api/chat/actions/{action_id}/confirm")

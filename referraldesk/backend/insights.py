@@ -45,7 +45,7 @@ def referral_risks(db: Session, r: Referral, caps: dict | None = None, now: date
     if r.status in (ReferralStatus.NEW, ReferralStatus.MATCHING) and not r.matched_provider_id:
         ex = explain_providers(db, r.patient, r.specialty_requested)
         if not any(c["eligible"] for c in ex["candidates"]):
-            out.append({"level": "high", "text": "No provider can take it (network, capacity or distance): it won't match on its own"})
+            out.append({"level": "high", "text": "No provider can take this patient: it won't match on its own (check networks, capacity and travel limit)"})
         hours = (now - r.created_at).total_seconds() / 3600
         if hours > 24:
             out.append({"level": "medium", "text": f"Waiting for a provider for {round(hours / 24, 1)} days"})

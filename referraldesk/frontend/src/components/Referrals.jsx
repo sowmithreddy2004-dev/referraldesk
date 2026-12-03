@@ -17,7 +17,6 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
   const [specialty, setSpecialty] = useState("");
   const [attention, setAttention] = useState(false);
   const [sort, setSort] = useState({ key: "due", dir: 1 });
-  const [busy, setBusy] = useState(false);
   const [risks, setRisks] = useState({});
   const searchRef = useRef(null);
 
@@ -58,14 +57,6 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
   const overdue = referrals.filter((r) => r.status === "Overdue" || slaInfo(r).tone === "late").length;
   const soon = referrals.filter((r) => slaInfo(r).tone === "soon").length;
 
-  async function burst() {
-    setBusy(true);
-    try {
-      await api.simulateBurst(10);
-      toast("10 referrals queued for matching");
-      await onChanged();
-    } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
-  }
 
   return (
     <div className="page">
@@ -78,9 +69,7 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
             {Object.keys(risks).length > 0 ? <>, <b className="text-soon">{Object.keys(risks).length} at risk of stalling</b></> : ""}.
           </p>
         </div>
-        <div className="head-actions">
-          <button className="btn btn-quiet" disabled={busy} onClick={burst}>Simulate 10 at once</button>
-        </div>
+
       </header>
 
       <div className="toolbar">
@@ -148,7 +137,7 @@ function Card({ r, onOpen, risk }) {
       <div className="card-prov">
         {r.matched_provider ? r.matched_provider.name : r.status === "Matching" ? "Finding a provider" : "No provider yet"}
       </div>
-      {risk && <div className={`card-risk risk-text-${risk.level}`} title={risk.reasons.join("; ")}>{risk.reasons[0]}</div>}
+      {risk && <div className={`card-risk risk-text-${risk.level}`} title={risk.reasons.join("; ")}>{risk.reasons[0].split(":")[0]}</div>}
     </button>
   );
 }
@@ -188,7 +177,7 @@ function Table({ referrals, onOpen, sort, setSort, risks }) {
             const sla = slaInfo(r);
             return (
               <tr key={r.id} tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={(e) => e.key === "Enter" && onOpen(r.id)}>
-                <td><b>{fullName(r.patient)}</b>{risks[r.id] && <div className={`card-risk risk-text-${risks[r.id].level}`}>{risks[r.id].reasons[0]}</div>}</td>
+                <td><b>{fullName(r.patient)}</b>{risks[r.id] && <div className={`card-risk risk-text-${risks[r.id].level}`} title={risks[r.id].reasons.join("; ")}>{risks[r.id].reasons[0].split(":")[0]}</div>}</td>
                 <td>{r.specialty_requested}</td>
                 <td><span className={`status status-${r.status.toLowerCase()}`}>{r.status}</span></td>
                 <td>{r.matched_provider?.name || <span className="muted">None yet</span>}</td>

@@ -135,3 +135,18 @@ def test_key_is_saved_but_never_shown():
     client.put("/api/settings", json={"anthropic_api_key": "", "ai_model": "claude-sonnet-5-5"})
     settings.clear_cache()
     assert ai.api_key() == ""
+
+
+def test_voice_transcription(monkeypatch):
+    import external_intake
+
+    async def fake(data, name):
+        return "what's waiting in the inbox"
+    monkeypatch.setattr(external_intake, "transcribe", fake)
+    r = client.post("/api/assistant/transcribe", files={"file": ("speech.webm", b"audio", "audio/webm")})
+    assert r.json()["text"] == "what's waiting in the inbox"
+
+    async def none(data, name):
+        return None
+    monkeypatch.setattr(external_intake, "transcribe", none)
+    assert client.post("/api/assistant/transcribe", files={"file": ("s.webm", b"a", "audio/webm")}).status_code == 503
