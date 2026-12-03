@@ -541,3 +541,16 @@ select:disabled { background: var(--bg); color: var(--ink-2); }
 .net-picks label { display: inline-flex; gap: 4px; align-items: center; }
 .table-static select { width: auto; }
 @media (max-width: 860px) { .settings-grid { grid-template-columns: 1fr; } }
+
+.done-card { display: flex; gap: 9px; margin-top: 8px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: var(--r-sm); padding: 8px 10px; }
+.done-card p { margin: 0; }
+.done-mark { width: 20px; height: 20px; border-radius: 50%; background: var(--ok); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+.done-failed { border-left-color: var(--emergent); }
+.done-failed .done-mark { background: var(--emergent); }
+.assistant-warn { margin: 0 12px 6px; font-size: 12.5px; color: var(--urgent); background: var(--urgent-tint); padding: 6px 9px; border-radius: var(--r-sm); }
+.ai-status { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg); margin: 6px 0 12px; font-size: 14px; }
+.ai-status.on { background: var(--ok-tint); color: var(--ok); font-weight: 600; }
+.ai-status.bad { background: var(--emergent-tint); color: var(--emergent); font-weight: 600; }
+.key-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: end; }
+.privacy { font-size: 12.5px; color: var(--ink-2); background: var(--urgent-tint); padding: 8px 10px; border-radius: var(--r-sm); margin-top: 10px; }
+.text-ok { color: var(--ok); font-weight: 600; }

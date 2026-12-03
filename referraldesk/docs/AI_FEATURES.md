@@ -44,11 +44,24 @@ A new table `inbox_messages`. The app creates it on startup if missing; Alembic 
 6. Ask "Why is Aisha's orthopedics referral stuck?" to show matching explained.
 
 ## The assistant
-Open it with the button in the corner or press `C`. It works with Claude when an AI provider is set, and with
-a rule-based reader otherwise.
+Open it with the button in the corner or press `C`.
 
-- **Ask:** overview and stats, what's in the inbox, overdue or due-soon referrals, a patient's referrals,
-  why a referral is stuck, where requests come from, partners.
-- **Do (after you press Confirm):** create a referral, approve one inbox request or all ready ones, dismiss a
-  request, change a referral's status, add a partner (shows its key once), switch a partner on or off or change trust.
-- **Go:** open the inbox, referrals or get-referrals screen, or a patient's referral.
+**Connect Claude:** Settings → Claude AI → paste the client's Claude API key → Save and test. The key is stored in
+`app_settings`, never sent back to the browser (only its last 4 characters), and used for both triage and the
+assistant. Choose Sonnet (default), Opus or Haiku. A server-wide `ANTHROPIC_API_KEY` env var also works.
+Without a key the assistant runs in simple mode (set phrases); if Claude fails it falls back to simple mode and says why.
+
+**What it can do** (Claude chains these as needed):
+- Look up: overview, inbox, referrals by status/specialty/due time, a patient's referrals and history, why a
+  referral is stuck, providers and the networks they take, partners, where requests come from.
+- Change: create referrals; approve one request or every ready one; correct a request's patient, specialty or
+  urgency; dismiss and reopen requests; change a referral's status, or many at once; assign a specific provider;
+  add notes; add partners (shows the key once), switch them off or change trust.
+- Go: open a screen or a patient's referral.
+
+**Making changes:** with "Let the assistant make changes when asked" on (default), it carries changes out
+straight away and reports them. Off: each change appears with a Confirm button. Either way every change is stored
+in `chat_actions` and written into the referral's history with the person's name.
+
+**Privacy:** with Claude connected, request text and patient names go to Anthropic. Use a Business Associate
+Agreement (or Claude through your cloud provider) before real patient data.

@@ -93,6 +93,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     }).then(handle),
+  testAi: () => post(`${API_BASE}/settings/test-ai`, {}),
   providerDirectory: () => fetch(`${API_BASE}/provider-directory`).then(handle),
   updateProvider: (id, patch) =>
     fetch(`${API_BASE}/provider-directory/${id}`, {
