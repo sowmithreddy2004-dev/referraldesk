@@ -32,6 +32,8 @@ spec:
         - {name: MOCK_EHR_URL, value: "http://mock-ehr:9000"}
         - {name: APP_VERSION, value: "v5"}
         - {name: ENABLE_FAULT_ENDPOINT, value: "true"}
+        # SHA-256 of the one-time code for creating the first admin account (see docs/SIGN_IN.md)
+        - {name: SETUP_CODE_SHA256, value: "161c0590fbf6c72a2d29dae80a016a2634abea012fc819fdec0f666d0a192c9a"}
         resources:
           requests: {cpu: 100m, memory: 256Mi}
           limits: {cpu: 500m, memory: 512Mi}

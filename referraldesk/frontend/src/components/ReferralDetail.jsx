@@ -1,131 +1,159 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-
-const STATUS_OPTIONS = ["New", "Matching", "Scheduled", "Completed", "Overdue"];
+import { STATUSES, fullName, slaInfo, timeAgo, useToast } from "../ui.jsx";
 
 export default function ReferralDetail({ referralId, onClose, onChanged }) {
-  const [referral, setReferral] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
+  const toast = useToast();
+  const [r, setR] = useState(null);
+  const [match, setMatch] = useState(null);
   const [error, setError] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const closeRef = useRef(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
-      const data = await api.getReferral(referralId);
-      setReferral(data);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
+      setR(await api.getReferral(referralId));
+      api.matchExplanation(referralId).then(setMatch).catch(() => setMatch(null));
+    } catch (e) { setError(e.message); }
   }, [referralId]);
 
+  useEffect(() => { load(); }, [load]);
+  // Matching runs in the background: refresh while it is still looking.
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!r || r.matched_provider || !["New", "Matching"].includes(r.status)) return;
+    if (match && !match.candidates.some((c) => c.in_network)) return; // nothing can match; stop asking
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [r, match, load]);
 
-  async function handleStatusChange(e) {
-    const newStatus = e.target.value;
-    await api.updateStatus(referralId, newStatus);
-    await load();
-    onChanged();
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function setStatus(s) {
+    try {
+      await api.updateStatus(referralId, s);
+      toast(`Marked ${s.toLowerCase()}`);
+      await load();
+      onChanged();
+    } catch (e) { toast(e.message, "error"); }
   }
 
-  async function handleUpload(e) {
-    const file = e.target.files[0];
-    if (!file) return;
+  async function upload(e) {
+    const f = e.target.files[0];
+    if (!f) return;
     setUploading(true);
     try {
-      await api.uploadDocument(referralId, file);
+      await api.uploadDocument(referralId, f);
+      toast(`Attached ${f.name}`);
       await load();
-    } finally {
-      setUploading(false);
-      e.target.value = "";
-    }
+    } catch (err) { toast(err.message, "error"); } finally { setUploading(false); e.target.value = ""; }
   }
 
+  const sla = r ? slaInfo(r) : null;
+
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="panel" onClick={(e) => e.stopPropagation()}>
-        <button className="panel-close" onClick={onClose}>
-          Close ×
-        </button>
-
-        {loading && <p>Loading referral…</p>}
-        {error && <p style={{ color: "var(--rust)" }}>{error}</p>}
-
-        {referral && (
+    <div className="scrim scrim-drawer" onClick={onClose}>
+      <aside className="drawer" role="dialog" aria-label="Referral" onClick={(e) => e.stopPropagation()}>
+        <button ref={closeRef} className="drawer-close" onClick={onClose} aria-label="Close">Close <kbd className="kbd">Esc</kbd></button>
+        {error && <p className="text-late">{error}</p>}
+        {!r && !error && <p className="muted">Loading…</p>}
+        {r && (
           <>
-            <h2>
-              {referral.patient.first_name} {referral.patient.last_name}
-            </h2>
-            <div className="mono" style={{ fontSize: 12, color: "var(--ink-soft)" }}>
-              Referral #{referral.id.slice(0, 8)}
-            </div>
+            <header className="drawer-head">
+              <h2>{fullName(r.patient)}</h2>
+              <p>
+                {r.specialty_requested} referral, created {timeAgo(r.created_at)}.{" "}
+                <span className={`sla sla-chip-${sla.tone}`}>{sla.label}</span>
+              </p>
+              <p className="muted small">
+                Born {r.patient.date_of_birth}
+                {r.patient.insurance_plan ? `, ${r.patient.insurance_plan.name} (${r.patient.insurance_plan.network_id})` : ""}
+              </p>
+            </header>
 
-            <div className="field-label">Requested specialty</div>
-            <div>{referral.specialty_requested}</div>
+            <section className="drawer-section">
+              <h3>Status</h3>
+              <div className="segmented status-picker">
+                {STATUSES.map((s) => (
+                  <button key={s} className={`${r.status === s ? "on" : ""} st-${s.toLowerCase()}`} onClick={() => r.status !== s && setStatus(s)}>{s}</button>
+                ))}
+              </div>
+            </section>
 
-            <div className="field-label">Status</div>
-            <select
-              className="status-select"
-              value={referral.status}
-              onChange={handleStatusChange}
-            >
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            <section className="drawer-section">
+              <h3>Provider</h3>
+              {r.matched_provider
+                ? <p><b>{r.matched_provider.name}</b>, {r.matched_provider.specialty}</p>
+                : <p className="muted">{["New", "Matching"].includes(r.status) ? "Looking for an in-network provider…" : "No provider assigned."}</p>}
+              {match && <MatchExplanation match={match} chosen={r.matched_provider?.name} />}
+            </section>
 
-            <div className="field-label">Matched provider</div>
-            <div>
-              {referral.matched_provider
-                ? `${referral.matched_provider.name} — ${referral.matched_provider.specialty}`
-                : "Not yet matched (background matching may still be running)"}
-            </div>
-
-            {referral.notes && (
-              <>
-                <div className="field-label">Notes</div>
-                <div>{referral.notes}</div>
-              </>
+            {r.notes && (
+              <section className="drawer-section">
+                <h3>Notes</h3>
+                <p className="notes">{r.notes}</p>
+              </section>
             )}
 
-            <div className="field-label">Documents</div>
-            {referral.documents.length === 0 && (
-              <div style={{ fontSize: 13, color: "var(--ink-soft)" }}>
-                No documents attached.
-              </div>
-            )}
-            {referral.documents.map((d) => (
-              <div className="doc-row" key={d.id}>
-                <span>{d.file_name}</span>
-                <span className="mono" style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                  {new Date(d.uploaded_at).toLocaleDateString()}
-                </span>
-              </div>
-            ))}
-            <div className="upload-row">
-              <input type="file" onChange={handleUpload} disabled={uploading} />
-              {uploading && <span style={{ fontSize: 12 }}> Uploading…</span>}
-            </div>
+            <section className="drawer-section">
+              <h3>Documents</h3>
+              {r.documents.length === 0 && <p className="muted">None attached.</p>}
+              <ul className="docs">
+                {r.documents.map((d) => (
+                  <li key={d.id}><span>{d.file_name}</span><span className="muted">{new Date(d.uploaded_at).toLocaleDateString()}</span></li>
+                ))}
+              </ul>
+              <label className="btn btn-quiet btn-small file-btn">
+                {uploading ? "Uploading…" : "Attach a file"}
+                <input type="file" hidden onChange={upload} disabled={uploading} />
+              </label>
+            </section>
 
-            <div className="field-label">Audit history</div>
-            {referral.events.map((ev) => (
-              <div className="event-item" key={ev.id}>
-                <div className="event-type">{ev.event_type.replaceAll("_", " ")}</div>
-                {ev.detail && <div className="event-detail">{ev.detail}</div>}
-                <div className="event-time">
-                  {new Date(ev.created_at).toLocaleString()}
-                </div>
-              </div>
-            ))}
+            <section className="drawer-section">
+              <h3>History</h3>
+              <ol className="timeline">
+                {[...r.events].reverse().map((ev) => (
+                  <li key={ev.id}>
+                    <b>{ev.event_type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}</b>
+                    {ev.detail && <p>{ev.detail}</p>}
+                    <time className="muted">{new Date(ev.created_at).toLocaleString()}</time>
+                  </li>
+                ))}
+              </ol>
+            </section>
           </>
         )}
-      </div>
+      </aside>
     </div>
+  );
+}
+
+function MatchExplanation({ match, chosen }) {
+  const eligible = match.candidates.filter((c) => c.in_network);
+  return (
+    <details className="why" open={!chosen}>
+      <summary>
+        {eligible.length === 0
+          ? `Why no match: no provider of this specialty takes the patient's network (${match.patient_network || "none"})`
+          : `Why this provider: ${eligible.length} of ${match.candidates.length} take the patient's network`}
+      </summary>
+      <table className="table table-compact">
+        <thead><tr><th>Provider</th><th>Network</th><th>Availability</th><th>Score</th></tr></thead>
+        <tbody>
+          {match.candidates.map((c) => (
+            <tr key={c.provider} className={c.provider === chosen ? "row-chosen" : c.in_network ? "" : "row-out"}>
+              <td>{c.provider}{c.provider === chosen ? " (assigned)" : ""}</td>
+              <td>{c.in_network ? "In network" : "Out of network"}</td>
+              <td>{c.availability}/10</td>
+              <td>{c.score ?? "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Widget preview: Hillside Family Practice</title>
+  <style>
+    body { margin: 0; font: 16px/1.6 Georgia, serif; color: #2d2a26; background: #fbf8f3; }
+    header { background: #2f5d50; color: #fff; padding: 18px 32px; font: 700 20px/1 system-ui, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px; }
+    .note { background: #fff; border: 1px dashed #b9b2a6; padding: 12px 16px; font: 14px/1.5 system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <header>Hillside Family Practice</header>
+  <main>
+    <p class="note">This is a made-up clinic website showing the ReferralDesk widget. The button in the corner and the form below
+      both come from one script tag. Anything sent here goes into the ReferralDesk inbox.</p>
+    <h1>Referrals to our specialist partners</h1>
+    <p>Use the form below, or the button in the corner, to send a referral.</p>
+    <div data-referraldesk-form></div>
+  </main>
+  <script src="/widget.js" data-label="Request a referral" async></script>
+</body>
+</html>

@@ -1,89 +1,157 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
+import { Kbd, copyText, useToast } from "../ui.jsx";
 
-const SUGGESTIONS = [
-  "Give me a summary of the board",
-  "Which referrals are overdue?",
+const STARTERS = [
+  "How are we doing today?",
+  "What's waiting in the inbox?",
+  "Approve all ready",
+  "Which referrals are due soon?",
   "Refer Daniel Okafor to endocrinology, urgent",
   "Why is Aisha's orthopedics referral stuck?",
+  "Where are requests coming from?",
+  "Add partner Lakeview Clinic",
 ];
 
-export default function ChatPanel({ onChanged }) {
-  const [open, setOpen] = useState(false);
-  const [msgs, setMsgs] = useState([
-    { role: "assistant", content: "Hi, I'm the ReferralDesk assistant. I can look up referrals, explain matching, and draft referrals for you to approve." },
-  ]);
+const KEY = "rd.chat";
+function loadHistory() {
+  try { return JSON.parse(window.sessionStorage.getItem(KEY)) || null; } catch { return null; }
+}
+
+export default function ChatPanel({ open, setOpen, user, onChanged, onNavigate }) {
+  const toast = useToast();
+  const greeting = { role: "assistant", content: `Hi ${user.name.split(" ")[0]}. Ask me anything about referrals, the inbox, patients or partners, or tell me what to do. I'll ask before changing anything.` };
+  const [msgs, setMsgs] = useState(() => loadHistory() || [greeting]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState(null);
   const end = useRef(null);
+  const input = useRef(null);
 
-  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, open]);
+  useEffect(() => { try { window.sessionStorage.setItem(KEY, JSON.stringify(msgs.slice(-40))); } catch { /* storage unavailable */ } }, [msgs]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs, open, busy]);
+  useEffect(() => {
+    if (!open) return;
+    input.current?.focus();
+    const onKey = (e) => { if (e.key === "Escape" && !document.querySelector(".scrim")) setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, setOpen]);
 
   async function send(message) {
     const q = (message ?? text).trim();
     if (!q || busy) return;
     setText("");
-    const history = msgs.filter((m) => m.role).map(({ role, content }) => ({ role, content }));
+    const history = msgs.filter((m) => m.role === "user" || m.role === "assistant").map(({ role, content }) => ({ role, content }));
     setMsgs((m) => [...m, { role: "user", content: q }]);
     setBusy(true);
     try {
       const r = await api.chat(q, history);
       setMode(r.mode);
       setMsgs((m) => [...m, { role: "assistant", content: r.reply, actions: r.actions || [] }]);
-      if (r.actions?.length) onChanged();
     } catch (e) {
-      setMsgs((m) => [...m, { role: "assistant", content: `Sorry, that failed: ${e.message}` }]);
+      setMsgs((m) => [...m, { role: "assistant", content: `That didn't work: ${e.message}`, error: true }]);
     } finally { setBusy(false); }
   }
 
-  async function approve(idx, a) {
+  function patchAction(msgIdx, actId, patch) {
+    setMsgs((m) => m.map((x, i) => (i !== msgIdx ? x : { ...x, actions: x.actions.map((a) => (a.id === actId ? { ...a, ...patch } : a)) })));
+  }
+
+  async function confirm(msgIdx, a) {
+    patchAction(msgIdx, a.id, { state: "working" });
     try {
-      await api.approveInbox(a.inbox_id);
-      setMsgs((m) => m.map((x, i) => (i === idx ? { ...x, actions: x.actions.map((y) => (y === a ? { ...y, done: true } : y)) } : x)));
-      onChanged();
+      const r = await api.confirmAction(a.id);
+      patchAction(msgIdx, a.id, { state: r.status });
+      setMsgs((m) => [...m, { role: "result", content: r.text, failed: r.status !== "done", secret: r.secret,
+        actions: r.navigate ? [{ type: "navigate", ...r.navigate }] : [] }]);
+      if (r.status === "done") onChanged();
     } catch (e) {
-      setMsgs((m) => [...m, { role: "assistant", content: `Could not approve: ${e.message}` }]);
+      patchAction(msgIdx, a.id, { state: "failed" });
+      toast(e.message, "error");
     }
   }
 
+  async function cancel(msgIdx, a) {
+    try { await api.cancelAction(a.id); } catch { /* already handled */ }
+    patchAction(msgIdx, a.id, { state: "cancelled" });
+  }
+
+  function clear() {
+    setMsgs([greeting]);
+  }
+
+  if (!open) {
+    return (
+      <button className="chat-fab" onClick={() => setOpen(true)} aria-label="Open the assistant">
+        Ask ReferralDesk <Kbd>C</Kbd>
+      </button>
+    );
+  }
+
   return (
-    <>
-      {!open && <button className="chat-fab" onClick={() => setOpen(true)} aria-label="Open assistant">Ask ReferralDesk</button>}
-      {open && (
-        <div className="chat-panel">
-          <div className="chat-head">
-            <div>
-              <b>ReferralDesk assistant</b>
-              <small>{mode === "claude" ? "Powered by Claude" : mode === "rules" ? "Rules mode (no AI key set)" : "Administrative help only"}</small>
-            </div>
-            <button onClick={() => setOpen(false)} aria-label="Close">×</button>
-          </div>
-          <div className="chat-body">
-            {msgs.map((m, i) => (
-              <div key={i} className={`bubble ${m.role}`}>
-                {m.content}
-                {(m.actions || []).map((a) => (
-                  <div key={a.inbox_id} className="draft-card">
-                    <div><b>{a.specialty}</b> referral for {a.patient}</div>
-                    {a.done ? <span className="ok">Created</span>
-                      : <button className="btn" onClick={() => approve(i, a)}>Approve and create</button>}
+    <aside className="assistant" aria-label="Assistant">
+      <header className="assistant-head">
+        <div>
+          <b>Assistant</b>
+          <small>{mode === "claude" ? "Powered by Claude" : "Rule-based (no AI key set)"}. Changes need your Confirm.</small>
+        </div>
+        <div className="assistant-tools">
+          <button onClick={clear} title="Start over">Clear</button>
+          <button onClick={() => setOpen(false)} aria-label="Close assistant">Close</button>
+        </div>
+      </header>
+
+      <div className="assistant-body">
+        {msgs.map((m, i) => (
+          <div key={i} className={`msg msg-${m.role} ${m.failed || m.error ? "msg-failed" : ""}`}>
+            <div className="msg-text">{m.content}</div>
+            {m.secret && (
+              <div className="secret">
+                <code>{m.secret}</code>
+                <button className="btn btn-small" onClick={() => copyText(m.secret, toast)}>Copy key</button>
+              </div>
+            )}
+            {(m.actions || []).filter((a) => a.type === "confirm").map((a) => (
+              <div key={a.id} className={`confirm-card state-${a.state || "proposed"}`}>
+                <p>{a.summary}</p>
+                {!a.state || a.state === "working" ? (
+                  <div className="confirm-buttons">
+                    <button className="btn btn-primary btn-small" disabled={a.state === "working"} onClick={() => confirm(i, a)}>
+                      {a.state === "working" ? "Working…" : "Confirm"}
+                    </button>
+                    <button className="btn btn-quiet btn-small" disabled={a.state === "working"} onClick={() => cancel(i, a)}>Cancel</button>
                   </div>
-                ))}
+                ) : (
+                  <span className="confirm-state">{a.state === "done" ? "Done" : a.state === "cancelled" ? "Cancelled" : "Didn't work"}</span>
+                )}
               </div>
             ))}
-            {busy && <div className="bubble assistant dim">Thinking…</div>}
-            <div ref={end} />
+            {(m.actions || []).some((a) => a.type === "navigate") && (
+              <div className="nav-chips">
+                {m.actions.filter((a) => a.type === "navigate").map((a, k) => (
+                  <button key={k} onClick={() => onNavigate(a)}>{a.label || "Open"}</button>
+                ))}
+              </div>
+            )}
           </div>
-          {msgs.length < 3 && (
-            <div className="chips">{SUGGESTIONS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
-          )}
-          <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask or request a referral…" />
-            <button className="btn" disabled={busy || !text.trim()}>Send</button>
-          </form>
+        ))}
+        {busy && <div className="msg msg-assistant msg-busy">Working on it…</div>}
+        <div ref={end} />
+      </div>
+
+      {msgs.length <= 2 && (
+        <div className="starters">
+          {STARTERS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
         </div>
       )}
-    </>
+
+      <form className="assistant-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <textarea ref={input} rows={2} value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="Ask a question or say what to do"
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+        <button className="btn btn-primary" disabled={busy || !text.trim()}>Send</button>
+      </form>
+    </aside>
   );
 }

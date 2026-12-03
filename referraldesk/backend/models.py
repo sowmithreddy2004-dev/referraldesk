@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, String, Integer, Float, DateTime, ForeignKey, Enum, Text
+    Column, String, Integer, Float, DateTime, ForeignKey, Enum, Text, Boolean
 )
 from sqlalchemy.orm import relationship
 
@@ -136,3 +136,91 @@ class InboxMessage(Base):
     handled_at = Column(DateTime, nullable=True)
 
     patient = relationship("Patient")
+    submission = relationship("ExternalSubmission", uselist=False, viewonly=True,
+                              primaryjoin="InboxMessage.id == foreign(ExternalSubmission.inbox_message_id)")
+
+
+class ReferralPartner(Base):
+    """An outside organisation allowed to send referrals in (a clinic, hospital, EHR integration).
+
+    Each partner gets an API key (only a SHA-256 hash is stored) and a secret inbound token used in
+    the email and fax webhook URLs, so every external message is traceable to who sent it.
+    """
+    __tablename__ = "referral_partners"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    name = Column(String, nullable=False)
+    contact_email = Column(String, nullable=True)
+    api_key_hash = Column(String, nullable=False, index=True)
+    key_prefix = Column(String, nullable=False)              # first characters, shown in the UI
+    inbound_token = Column(String, nullable=False, index=True)
+    trusted = Column(Boolean, nullable=False, default=True)   # confident requests may auto-create
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+    submissions = Column(Integer, nullable=False, default=0)
+
+
+class ExternalSubmission(Base):
+    """Who sent an outside request and how to reach them. The id doubles as the tracking code
+    given to the sender (a random UUID, so it cannot be guessed)."""
+    __tablename__ = "external_submissions"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    inbox_message_id = Column(String, ForeignKey("inbox_messages.id"), nullable=False, index=True)
+    channel = Column(String, nullable=False)                  # web_form | partner_api | email | fax | sms
+    partner_id = Column(String, ForeignKey("referral_partners.id"), nullable=True)
+    submitter_type = Column(String, nullable=True)            # clinic | patient | partner
+    submitter_name = Column(String, nullable=True)
+    submitter_org = Column(String, nullable=True)
+    submitter_email = Column(String, nullable=True)
+    submitter_phone = Column(String, nullable=True)
+    patient_first_name = Column(String, nullable=True)   # as typed by the sender, to add a new patient
+    patient_last_name = Column(String, nullable=True)
+    patient_dob = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    inbox_message = relationship("InboxMessage")
+    partner = relationship("ReferralPartner")
+
+
+class User(Base):
+    """A coordinator who can sign in. Passwords are stored as salted scrypt hashes."""
+    __tablename__ = "users"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    email = Column(String, nullable=False, unique=True, index=True)
+    name = Column(String, nullable=False)
+    password_hash = Column(String, nullable=False)
+    role = Column(String, nullable=False, default="coordinator")   # admin | coordinator
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    last_login_at = Column(DateTime, nullable=True)
+
+
+class UserSession(Base):
+    """A signed-in browser. Only a hash of the cookie value is stored."""
+    __tablename__ = "user_sessions"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+
+    user = relationship("User")
+
+
+class ChatAction(Base):
+    """A change the assistant proposed. Nothing happens until a signed-in person confirms it."""
+    __tablename__ = "chat_actions"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    kind = Column(String, nullable=False)
+    params = Column(Text, nullable=False)        # JSON
+    summary = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="proposed")  # proposed | done | cancelled | failed
+    result = Column(Text, nullable=True)         # JSON
+    created_by = Column(String, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    handled_at = Column(DateTime, nullable=True)

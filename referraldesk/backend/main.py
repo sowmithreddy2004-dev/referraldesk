@@ -18,6 +18,9 @@ from schemas import ReferralOut, ReferralCreate, ReferralStatusUpdate, ProviderO
 from queue_worker import enqueue_job, worker_loop, sla_monitor_loop
 from referral_service import create_referral_record
 from inbox_routes import router as inbox_router, ensure_inbox_schema
+from external_intake import router as external_router
+from auth import router as auth_router, require_login_middleware
+from assistant import router as assistant_router
 
 MOCK_EHR_URL = os.getenv("MOCK_EHR_URL", "http://localhost:9000")
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
@@ -26,6 +29,9 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app = FastAPI(title="ReferralDesk API")
 app.include_router(inbox_router)
+app.include_router(external_router)
+app.include_router(auth_router)
+app.include_router(assistant_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -33,6 +39,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Internal routes need a signed-in coordinator; public intake routes stay open (see auth.py).
+app.middleware("http")(require_login_middleware)
 
 background_tasks = []
 

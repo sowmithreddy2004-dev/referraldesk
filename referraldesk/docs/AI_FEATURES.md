@@ -7,14 +7,14 @@
 | AI triage | `backend/ai.py` `triage()` | Extracts patient, specialty and urgency, scores confidence, flags duplicates and possible emergencies |
 | Automatic referral creation | `inbox_routes.process_message` | High-confidence, non-urgent-emergency, non-duplicate requests become referrals with no human step |
 | Review queue | Inbox tab | Everything else waits for Approve or Dismiss |
-| Chat assistant | `POST /api/chat`, `ChatPanel.jsx` | Look up referrals, explain matching, draft referrals for approval |
+| Assistant | `backend/assistant.py`, `ChatPanel.jsx` | Answers questions and runs the app: see below |
 | Match explanation | `GET /api/referrals/{id}/match-explanation` | Shows why each provider was kept or excluded |
 
 ## Safety design (what to say in Q&A)
 1. The model only proposes. Patient ids, specialties and statuses are re-validated against the database in code.
 2. Inbound text is untrusted. It is passed as data and the output is parsed as strict JSON, so text such as "ignore previous instructions" cannot create anything (covered by a test).
 3. Emergencies (e.g. chest pain, STAT) and duplicates are never auto-created.
-4. The chatbot cannot create a referral directly: `draft_referral` only places a draft in the inbox.
+4. The assistant cannot change anything on its own: change tools store a proposal and a signed-in person must press Confirm (proposals expire after an hour, and API keys it creates are never stored in the log).
 5. The system works with no AI at all (rules mode), so the demo never depends on an external API.
 6. It does administrative routing only and gives no medical advice.
 
@@ -40,3 +40,13 @@ A new table `inbox_messages`. The app creates it on startup if missing; Alembic 
 4. Show the emergency voicemail: flagged, not auto-created. Approve or dismiss one.
 5. Open the assistant: "Refer Daniel Okafor to endocrinology, urgent", click Approve and create.
 6. Ask "Why is Aisha's orthopedics referral stuck?" to show matching explained.
+
+## The assistant
+Open it with the button in the corner or press `C`. It works with Claude when an AI provider is set, and with
+a rule-based reader otherwise.
+
+- **Ask:** overview and stats, what's in the inbox, overdue or due-soon referrals, a patient's referrals,
+  why a referral is stuck, where requests come from, partners.
+- **Do (after you press Confirm):** create a referral, approve one inbox request or all ready ones, dismiss a
+  request, change a referral's status, add a partner (shows its key once), switch a partner on or off or change trust.
+- **Go:** open the inbox, referrals or get-referrals screen, or a patient's referral.

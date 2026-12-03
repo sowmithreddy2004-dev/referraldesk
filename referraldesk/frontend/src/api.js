@@ -1,11 +1,24 @@
 const API_BASE = "/api";
 
 async function handle(res) {
+  if (res.status === 401 && !res.url.includes("/auth/")) {
+    window.dispatchEvent(new Event("rd:signed-out"));
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `Request failed (${res.status})`);
+    let detail = body.detail;
+    if (Array.isArray(detail)) detail = detail.map((d) => d.msg).join("; ");
+    throw new Error(detail || `Request failed (${res.status})`);
   }
   return res.json();
+}
+
+function post(url, payload) {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).then(handle);
 }
 
 export const api = {
@@ -58,6 +71,8 @@ export const api = {
     fd.append("file", file);
     return fetch(`${API_BASE}/inbox/import-csv`, { method: "POST", body: fd }).then(handle);
   },
+  confirmAction: (id) => fetch(`${API_BASE}/chat/actions/${id}/confirm`, { method: "POST" }).then(handle),
+  cancelAction: (id) => fetch(`${API_BASE}/chat/actions/${id}/cancel`, { method: "POST" }).then(handle),
   chat: (message, history) =>
     fetch(`${API_BASE}/chat`, {
       method: "POST",
@@ -65,4 +80,48 @@ export const api = {
       body: JSON.stringify({ message, history }),
     }).then(handle),
   aiStatus: () => fetch(`${API_BASE}/ai/status`).then(handle),
+  matchExplanation: (id) => fetch(`${API_BASE}/referrals/${id}/match-explanation`).then(handle),
+
+  insurancePlans: () => fetch(`${API_BASE}/insurance-plans`).then(handle),
+  createPatientFromInbox: (id, payload) => post(`${API_BASE}/inbox/${id}/create-patient`, payload),
+
+  // ---- sign-in ----
+  authState: () => fetch(`${API_BASE}/auth/state`).then(handle),
+  setup: (payload) => post(`${API_BASE}/auth/setup`, payload),
+  login: (email, password) => post(`${API_BASE}/auth/login`, { email, password }),
+  logout: () => post(`${API_BASE}/auth/logout`, {}),
+  changePassword: (current_password, new_password) => post(`${API_BASE}/auth/password`, { current_password, new_password }),
+  listUsers: () => fetch(`${API_BASE}/auth/users`).then(handle),
+  addUser: (payload) => post(`${API_BASE}/auth/users`, payload),
+  updateUser: (id, patch) =>
+    fetch(`${API_BASE}/auth/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then(handle),
+
+  // ---- outside intake ----
+  intakeConfig: () => fetch(`${API_BASE}/public/intake-config`).then(handle),
+  submitPublicReferral: (payload) =>
+    fetch(`${API_BASE}/public/referrals`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(handle),
+  track: (code) => fetch(`${API_BASE}/public/track/${encodeURIComponent(code)}`).then(handle),
+  intakeSummary: () => fetch(`${API_BASE}/intake/summary`).then(handle),
+  listPartners: () => fetch(`${API_BASE}/partners`).then(handle),
+  createPartner: (payload) =>
+    fetch(`${API_BASE}/partners`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(handle),
+  rotatePartnerKey: (id) => fetch(`${API_BASE}/partners/${id}/rotate-key`, { method: "POST" }).then(handle),
+  updatePartner: (id, patch) =>
+    fetch(`${API_BASE}/partners/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then(handle),
 };
