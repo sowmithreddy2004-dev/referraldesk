@@ -30,13 +30,7 @@ export default function SignIn({ state, onSignedIn }) {
   return (
     <div className="signin">
       <form className="signin-card" onSubmit={submit}>
-        <div className="brand brand-dark">
-          <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-            <rect x="1" y="1" width="24" height="24" rx="7" fill="none" stroke="currentColor" strokeWidth="2" />
-            <path d="M7 13h7m0 0-3-3m3 3-3 3M17 8v10" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span>ReferralDesk</span>
-        </div>
+        <div className="brand brand-dark"><span className="brand-mark" aria-hidden="true">R</span><span className="brand-name">ReferralDesk</span></div>
         <h1>{setup ? "Set up your account" : "Sign in"}</h1>
         <p className="muted">
           {setup ? "This site has no accounts yet. The first account you create is the admin, who can add the rest of the team."

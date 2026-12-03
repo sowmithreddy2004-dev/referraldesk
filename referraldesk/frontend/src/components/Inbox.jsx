@@ -170,11 +170,9 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
           </p>
         </div>
         <div className="head-actions">
-          <input ref={fileRef} type="file" accept=".csv" hidden onChange={onCsv} />
           <input ref={vmRef} type="file" accept=".mp3,.wav,.m4a,.ogg,.webm,.amr,audio/*" hidden onChange={onVoicemail} />
           <button className="btn btn-quiet" disabled={busy} onClick={() => vmRef.current.click()}>Add a voicemail</button>
-          <button className="btn btn-quiet" disabled={busy} onClick={() => fileRef.current.click()}>Import CSV</button>
-          <button className="btn btn-quiet" disabled={busy} onClick={simulate}>Simulate incoming requests</button>
+          <button className="btn btn-quiet" disabled={busy} onClick={simulate}>Simulate requests</button>
         </div>
       </header>
 

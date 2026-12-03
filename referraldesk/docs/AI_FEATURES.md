@@ -44,7 +44,11 @@ A new table `inbox_messages`. The app creates it on startup if missing; Alembic 
 6. Ask "Why is Aisha's orthopedics referral stuck?" to show matching explained.
 
 ## The assistant
-Open it with the button in the corner or press `C`.
+Open it from Home (the big "Tell ReferralDesk what to do" bar), the sidebar, the corner button, or press `C`.
+
+**Voice:** press the microphone and speak. Chrome, Edge and Safari transcribe in the browser as you talk; other
+browsers record a short clip and the Whisper service (`POST /api/assistant/transcribe`) turns it into text.
+The speaker button reads replies aloud.
 
 **Connect Claude:** Settings → Claude AI → paste the client's Claude API key → Save and test. The key is stored in
 `app_settings`, never sent back to the browser (only its last 4 characters), and used for both triage and the

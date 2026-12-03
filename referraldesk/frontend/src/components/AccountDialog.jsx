@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { timeAgo, useToast } from "../ui.jsx";
 
-export default function AccountDialog({ user, onClose, onSignOut }) {
+export default function AccountDialog({ user, onClose, onSignOut, onHelp }) {
   const toast = useToast();
   const [users, setUsers] = useState([]);
   const [pw, setPw] = useState({ current: "", next: "" });
@@ -93,7 +93,10 @@ export default function AccountDialog({ user, onClose, onSignOut }) {
             </form>
           )}
         </section>
-        <div className="dialog-actions"><button className="btn" onClick={onClose}>Close</button></div>
+        <div className="dialog-actions">
+          {onHelp && <button className="btn btn-quiet" onClick={onHelp}>Keyboard shortcuts</button>}
+          <button className="btn" onClick={onClose}>Close</button>
+        </div>
       </div>
     </div>
   );

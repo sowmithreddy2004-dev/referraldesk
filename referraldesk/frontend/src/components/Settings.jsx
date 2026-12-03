@@ -93,6 +93,8 @@ export default function Settings({ user, onSaved }) {
 
         <AiSection s={s} set={set} admin={admin} onKeySaved={(out) => { setS(out); setSaved(out); }} />
 
+        <DemoTools />
+
         {admin && (
           <div className="settings-actions">
             <button className="btn btn-primary" disabled={busy || !dirty}>{busy ? "Saving…" : "Save settings"}</button>
@@ -173,6 +175,31 @@ function AiSection({ s, set, admin, onKeySaved }) {
             Off: it shows each change with a Confirm button first.</span></span>
       </label>
       <p className="privacy">With Claude connected, request text and patient names are sent to Anthropic to be read. Before using real patient data, make sure your organisation has a Business Associate Agreement with Anthropic (or use Claude through your cloud provider under your agreement there).</p>
+    </fieldset>
+  );
+}
+
+function DemoTools() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function run(fn, msg) {
+    setBusy(true);
+    try { const r = await fn(); toast(msg(r)); } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
+  }
+  return (
+    <fieldset className="channel settings-group">
+      <legend>Demo tools</legend>
+      <p className="muted">For demos and load tests. These add made-up data.</p>
+      <div className="head-actions">
+        <button type="button" className="btn btn-small" disabled={busy}
+          onClick={() => run(() => api.simulateIntake(6), (r) => `${r.ingested} requests arrived: ${r.auto_created} became referrals, ${r.needs_review} to review`)}>
+          Simulate incoming requests
+        </button>
+        <button type="button" className="btn btn-small" disabled={busy}
+          onClick={() => run(() => api.simulateBurst(10), () => "10 referrals queued for matching (load test)")}>
+          Simulate 10 referrals at once
+        </button>
+      </div>
     </fieldset>
   );
 }
