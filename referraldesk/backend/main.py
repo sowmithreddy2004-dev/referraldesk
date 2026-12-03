@@ -23,6 +23,7 @@ from auth import router as auth_router, require_login_middleware
 from assistant import router as assistant_router
 from settings import router as settings_router
 from opendata import router as opendata_router
+from insights import router as insights_router, daily_summary_loop
 
 MOCK_EHR_URL = os.getenv("MOCK_EHR_URL", "http://localhost:9000")
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
@@ -36,6 +37,7 @@ app.include_router(auth_router)
 app.include_router(assistant_router)
 app.include_router(settings_router)
 app.include_router(opendata_router)
+app.include_router(insights_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,6 +57,7 @@ async def start_background_workers():
     # These two loops are the local equivalent of an SQS-triggered Lambda
     # and a scheduled EventBridge/Lambda SLA sweep.
     background_tasks.append(asyncio.create_task(worker_loop()))
+    background_tasks.append(asyncio.create_task(daily_summary_loop()))
     background_tasks.append(asyncio.create_task(sla_monitor_loop()))
 
 

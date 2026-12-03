@@ -4,6 +4,7 @@ import Referrals from "./components/Referrals.jsx";
 import Channels from "./components/Channels.jsx";
 import Providers from "./components/Providers.jsx";
 import Settings from "./components/Settings.jsx";
+import Summary from "./components/Summary.jsx";
 import ReferralDetail from "./components/ReferralDetail.jsx";
 import NewReferralForm from "./components/NewReferralForm.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
@@ -15,9 +16,10 @@ import { Kbd, SOURCE_LABEL, ToastProvider, applyBrand, useToast } from "./ui.jsx
 const VIEWS = [
   { key: "inbox", label: "Inbox", hint: "1" },
   { key: "referrals", label: "Referrals", hint: "2" },
-  { key: "providers", label: "Providers", hint: "3" },
-  { key: "channels", label: "Get referrals", hint: "4" },
-  { key: "settings", label: "Settings", hint: "5" },
+  { key: "summary", label: "Daily summary", hint: "3" },
+  { key: "providers", label: "Providers", hint: "4" },
+  { key: "channels", label: "Get referrals", hint: "5" },
+  { key: "settings", label: "Settings", hint: "6" },
 ];
 
 function viewFromHash() {
@@ -124,9 +126,10 @@ function Shell({ user, onSignOut }) {
       if (showNew || selectedId || showAccount) return;
       if (e.key === "1") go("inbox");
       else if (e.key === "2") go("referrals");
-      else if (e.key === "3") go("providers");
-      else if (e.key === "4") go("channels");
-      else if (e.key === "5") go("settings");
+      else if (e.key === "3") go("summary");
+      else if (e.key === "4") go("providers");
+      else if (e.key === "5") go("channels");
+      else if (e.key === "6") go("settings");
       else if (e.key === "n") { e.preventDefault(); setShowNew(true); }
       else if (e.key === "?") setShowHelp((s) => !s);
       else if (e.key === "c") { e.preventDefault(); setChatOpen(true); }
@@ -198,6 +201,7 @@ function Shell({ user, onSignOut }) {
         )}
         {view === "channels" && <Channels onChanged={refreshAll} />}
         {view === "providers" && <Providers />}
+        {view === "summary" && <Summary onOpen={setSelectedId} />}
         {view === "settings" && <Settings user={user} onSaved={(b) => { setBrand(b); applyBrand(b.brand_color); }} />}
       </main>
 
@@ -222,7 +226,7 @@ function Shell({ user, onSignOut }) {
 
 function HelpOverlay({ onClose }) {
   const rows = [
-    ["Anywhere", [["1 2 3 4 5", "Inbox, Referrals, Providers, Get referrals, Settings"], ["N", "New referral"], ["C", "Ask the assistant"], ["?", "Show or hide this list"]]],
+    ["Anywhere", [["1 – 6", "Inbox, Referrals, Daily summary, Providers, Get referrals, Settings"], ["N", "New referral"], ["C", "Ask the assistant"], ["?", "Show or hide this list"]]],
     ["Inbox", [["J K", "Next or previous request"], ["A", "Create the referral"], ["D", "Dismiss"], ["X", "Select for bulk approval"], ["/", "Search the inbox"]]],
     ["Referrals", [["/", "Search referrals"], ["B T", "Board or table view"]]],
   ];

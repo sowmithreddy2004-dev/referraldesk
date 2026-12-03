@@ -18,7 +18,13 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
   const [attention, setAttention] = useState(false);
   const [sort, setSort] = useState({ key: "due", dir: 1 });
   const [busy, setBusy] = useState(false);
+  const [risks, setRisks] = useState({});
   const searchRef = useRef(null);
+
+  // Which referrals are likely to stall, and why (refreshed with the board).
+  useEffect(() => {
+    api.atRisk().then((r) => setRisks(Object.fromEntries(r.referrals.map((x) => [x.referral_id, x])))).catch(() => {});
+  }, [referrals]);
 
   useEffect(() => { localStorageSet("rd.layout", layout); }, [layout]);
 
@@ -40,13 +46,13 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
       if (specialty && r.specialty_requested !== specialty) return false;
       if (attention) {
         const s = slaInfo(r);
-        if (!(s.tone === "late" || s.tone === "soon" || r.status === "Overdue")) return false;
+        if (!(s.tone === "late" || s.tone === "soon" || r.status === "Overdue" || risks[r.id])) return false;
       }
       if (!needle) return true;
       return [fullName(r.patient), r.specialty_requested, r.matched_provider?.name, r.id, r.notes]
         .some((x) => x && x.toLowerCase().includes(needle));
     });
-  }, [referrals, q, specialty, attention]);
+  }, [referrals, q, specialty, attention, risks]);
 
   const open = referrals.filter((r) => r.status !== "Completed");
   const overdue = referrals.filter((r) => r.status === "Overdue" || slaInfo(r).tone === "late").length;
@@ -68,7 +74,8 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
           <h1>Referrals</h1>
           <p className="lede">
             {open.length} open. {overdue > 0 ? <b className="text-late">{overdue} overdue</b> : "None overdue"}
-            {soon > 0 ? <>, <b className="text-soon">{soon} due within a day</b></> : ""}.
+            {soon > 0 ? <>, <b className="text-soon">{soon} due within a day</b></> : ""}
+            {Object.keys(risks).length > 0 ? <>, <b className="text-soon">{Object.keys(risks).length} at risk of stalling</b></> : ""}.
           </p>
         </div>
         <div className="head-actions">
@@ -86,7 +93,7 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
         </select>
         <label className="toggle">
           <input type="checkbox" checked={attention} onChange={(e) => setAttention(e.target.checked)} />
-          Only late or due soon
+          Only at risk, late or due soon
         </label>
         <div className="segmented segmented-small" role="group" aria-label="Layout">
           <button className={layout === "board" ? "on" : ""} onClick={() => setLayout("board")}>Board</button>
@@ -95,13 +102,13 @@ export default function Referrals({ referrals, onOpen, onChanged }) {
       </div>
 
       {layout === "board"
-        ? <Board referrals={filtered} onOpen={onOpen} />
-        : <Table referrals={filtered} onOpen={onOpen} sort={sort} setSort={setSort} />}
+        ? <Board referrals={filtered} onOpen={onOpen} risks={risks} />
+        : <Table referrals={filtered} onOpen={onOpen} sort={sort} setSort={setSort} risks={risks} />}
     </div>
   );
 }
 
-function Board({ referrals, onOpen }) {
+function Board({ referrals, onOpen, risks }) {
   return (
     <div className="board">
       {STATUSES.map((st) => {
@@ -117,7 +124,7 @@ function Board({ referrals, onOpen }) {
             </header>
             <div className="column-body">
               {items.length === 0 && <div className="column-empty">None</div>}
-              {items.map((r) => <Card key={r.id} r={r} onOpen={onOpen} />)}
+              {items.map((r) => <Card key={r.id} r={r} onOpen={onOpen} risk={risks[r.id]} />)}
               {st === "Completed" && total > items.length && <div className="column-empty">{total - items.length} more in table view</div>}
             </div>
           </section>
@@ -127,7 +134,7 @@ function Board({ referrals, onOpen }) {
   );
 }
 
-function Card({ r, onOpen }) {
+function Card({ r, onOpen, risk }) {
   const sla = slaInfo(r);
   return (
     <button className={`card sla-${sla.tone}`} onClick={() => onOpen(r.id)}>
@@ -141,6 +148,7 @@ function Card({ r, onOpen }) {
       <div className="card-prov">
         {r.matched_provider ? r.matched_provider.name : r.status === "Matching" ? "Finding a provider" : "No provider yet"}
       </div>
+      {risk && <div className={`card-risk risk-text-${risk.level}`} title={risk.reasons.join("; ")}>{risk.reasons[0]}</div>}
     </button>
   );
 }
@@ -154,7 +162,7 @@ const COLS = [
   { key: "created", label: "Created", val: (r) => -new Date(r.created_at).getTime() },
 ];
 
-function Table({ referrals, onOpen, sort, setSort }) {
+function Table({ referrals, onOpen, sort, setSort, risks }) {
   const col = COLS.find((c) => c.key === sort.key);
   const rows = [...referrals].sort((a, b) => {
     const x = col.val(a), y = col.val(b);
@@ -180,7 +188,7 @@ function Table({ referrals, onOpen, sort, setSort }) {
             const sla = slaInfo(r);
             return (
               <tr key={r.id} tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={(e) => e.key === "Enter" && onOpen(r.id)}>
-                <td><b>{fullName(r.patient)}</b></td>
+                <td><b>{fullName(r.patient)}</b>{risks[r.id] && <div className={`card-risk risk-text-${risks[r.id].level}`}>{risks[r.id].reasons[0]}</div>}</td>
                 <td>{r.specialty_requested}</td>
                 <td><span className={`status status-${r.status.toLowerCase()}`}>{r.status}</span></td>
                 <td>{r.matched_provider?.name || <span className="muted">None yet</span>}</td>

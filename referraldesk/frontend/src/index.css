@@ -554,3 +554,45 @@ select:disabled { background: var(--bg); color: var(--ink-2); }
 .key-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: end; }
 .privacy { font-size: 12.5px; color: var(--ink-2); background: var(--urgent-tint); padding: 8px 10px; border-radius: var(--r-sm); margin-top: 10px; }
 .text-ok { color: var(--ok); font-weight: 600; }
+
+/* ---------------------------------------------------------------- summary, risk, drafts, capacity */
+.summary-written p { font-size: 16px; line-height: 1.6; max-width: 70ch; margin-bottom: 6px; }
+.figures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.figure { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; display: grid; gap: 2px; }
+.figure b { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+.figure span { font-size: 13px; color: var(--ink-2); }
+.figure-warn b { color: var(--urgent); }
+.figure-bad b { color: var(--emergent); }
+.summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.summary-grid h2, .channel > h2 { font-size: 16px; margin-bottom: 10px; }
+.bars { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.bars li { display: grid; grid-template-columns: 110px 1fr 30px; gap: 8px; align-items: center; font-size: 13.5px; }
+.bar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--action); border-radius: 4px; }
+.senders { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; }
+.senders li span { display: inline-block; min-width: 70%; }
+.risk-list { list-style: none; padding: 0; margin: 0; }
+.risk-list button { width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 2px; font-size: 14px; display: block; }
+.risk-list button:hover { background: #f8fafc; }
+.risk-why { display: block; font-size: 12.5px; color: var(--ink-2); margin: 2px 0 0 18px; }
+.risk-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
+.risk-high { background: var(--emergent); }
+.risk-medium { background: var(--urgent); }
+.card-risk { font-size: 12px; font-weight: 600; margin-top: 3px; }
+.risk-text-high { color: var(--emergent); }
+.risk-text-medium { color: var(--urgent); }
+.rematch { margin-top: 10px; }
+.draft-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.draft { width: min(640px, 100%); }
+.prefs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.prefs .toggle { grid-column: 1 / -1; margin-bottom: 10px; }
+.prefs-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.read-text { width: 100%; font-size: 13px; }
+.read-text summary { cursor: pointer; color: var(--action); }
+.read-text p { background: var(--bg); padding: 8px 10px; border-radius: var(--r-sm); margin-top: 4px; white-space: pre-wrap; }
+.files audio { width: 100%; height: 32px; }
+.cap { display: grid; gap: 6px; font-size: 12.5px; }
+.cap label { display: grid; gap: 2px; color: var(--ink-2); }
+.cap .toggle { display: flex; }
+.cap input:not([type="checkbox"]), .cap select { width: 140px !important; padding: 4px 6px !important; }
+@media (max-width: 860px) { .figures, .summary-grid, .prefs { grid-template-columns: 1fr; } }

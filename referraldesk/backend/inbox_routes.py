@@ -30,9 +30,9 @@ def ensure_inbox_schema():
     environments that run migrations; whichever runs first wins and the other is a no-op."""
     InboxMessage.__table__.create(bind=engine, checkfirst=True)
     from models import (ReferralPartner, ExternalSubmission, User, UserSession, ChatAction, InboxAttachment,
-                        AppSetting, ProviderProfile)
+                        AppSetting, ProviderProfile, ProviderCapacity, PatientPreference)
     for model in (ReferralPartner, ExternalSubmission, User, UserSession, ChatAction, InboxAttachment,
-                  AppSetting, ProviderProfile):
+                  AppSetting, ProviderProfile, ProviderCapacity, PatientPreference):
         model.__table__.create(bind=engine, checkfirst=True)
 
 
@@ -67,7 +67,8 @@ def _out(m: InboxMessage) -> dict:
         "matched_by": extra.get("patient_matched_by"),
         "submitter": _submitter(m),
         "attachments": [{"id": a.id, "file_name": a.file_name, "size_bytes": a.size_bytes,
-                         "read_text": bool(a.text_excerpt)} for a in m.attachments],
+                         "read_text": bool(a.text_excerpt), "text": (a.text_excerpt or "")[:1500] or None}
+                        for a in m.attachments],
     }
 
 
@@ -100,7 +101,9 @@ def copy_attachments_to_referral(db: Session, msg: InboxMessage):
 MEDIA_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                ".gif": "image/gif", ".heic": "image/heic", ".tif": "image/tiff", ".tiff": "image/tiff",
                ".txt": "text/plain; charset=utf-8", ".rtf": "application/rtf", ".doc": "application/msword",
-               ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+               ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+               ".webp": "image/webp", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+               ".ogg": "audio/ogg", ".webm": "audio/webm", ".amr": "audio/amr"}
 
 
 def file_response(path: str, file_name: str):
@@ -114,7 +117,7 @@ def file_response(path: str, file_name: str):
         raise HTTPException(status_code=502, detail="Couldn't read the file from storage. Try again shortly.")
     ext = os.path.splitext(file_name)[1].lower()
     media = MEDIA_TYPES.get(ext, "application/octet-stream")
-    inline = ext in (".pdf", ".jpg", ".jpeg", ".png", ".gif", ".txt")
+    inline = ext in (".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".txt", ".mp3", ".wav", ".m4a", ".ogg", ".webm")
     quoted = urllib.parse.quote(file_name)
     return Response(content=data, media_type=media, headers={
         "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quoted}",
