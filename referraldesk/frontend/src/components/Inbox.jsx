@@ -14,7 +14,9 @@ const URG_RANK = { Emergent: 0, Urgent: 1, Routine: 2 };
 
 const isReady = (m) => m.status === "Needs review" && m.patient_id && m.specialty && m.urgency !== "Emergent" && !m.duplicate_of;
 
-export default function Inbox({ items, patients, onChanged, onOpenReferral }) {
+let plansCache = null;
+
+export default function Inbox({ items, patients, onChanged, onOpenReferral, onPatientsChanged }) {
   const toast = useToast();
   const [tab, setTab] = useState("review");
   const [source, setSource] = useState("");
@@ -209,7 +211,7 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral }) {
                 )}
                 <div className="row-main">
                   <div className="row-top">
-                    <b>{m.patient_name || "Patient unknown"}</b>
+                    <b>{m.patient_name || (m.submitter?.patient ? `${m.submitter.patient.first_name} ${m.submitter.patient.last_name} (not on file)` : "Patient unknown")}</b>
                     <span className="row-time">{timeAgo(m.received_at)}</span>
                   </div>
                   <div className="row-mid">
@@ -230,6 +232,7 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral }) {
         <section className="review" aria-label="Selected request">
           {selected ? (
             <Review key={selected.id} m={selected} patients={patients} busy={busy}
+              onPatientAdded={async () => { await onPatientsChanged(); await onChanged(); }}
               onApprove={approve} onDismiss={dismiss} onOpenReferral={onOpenReferral}
               position={`${idx + 1} of ${shown.length}`} />
           ) : (
@@ -244,8 +247,42 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral }) {
   );
 }
 
-function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, position }) {
+function NewPatient({ m, onAdded }) {
+  const toast = useToast();
+  const sp = m.submitter.patient;
+  const [plans, setPlans] = useState(plansCache || []);
+  const [plan, setPlan] = useState("");
+  const [dob, setDob] = useState(sp.date_of_birth || "");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!plansCache) api.insurancePlans().then((p) => { plansCache = p; setPlans(p); }).catch(() => {});
+  }, []);
+  async function add() {
+    setBusy(true);
+    try {
+      await api.createPatientFromInbox(m.id, { insurance_plan_id: plan || null, date_of_birth: dob || null });
+      toast(`${sp.first_name} ${sp.last_name} added as a patient`);
+      await onAdded();
+    } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
+  }
+  return (
+    <div className="new-patient">
+      <p><b>{sp.first_name} {sp.last_name}</b> isn't on file. Check the list below first; if they're new, add them.</p>
+      <div className="new-patient-row">
+        <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} aria-label="Date of birth" />
+        <select value={plan} onChange={(e) => setPlan(e.target.value)} aria-label="Insurance plan">
+          <option value="">Insurance unknown</option>
+          {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <button className="btn btn-small" disabled={busy || !dob} onClick={add}>Add as new patient</button>
+      </div>
+    </div>
+  );
+}
+
+function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPatientAdded, position }) {
   const [patientId, setPatientId] = useState(m.patient_id || "");
+  useEffect(() => { if (m.patient_id && !patientId) setPatientId(m.patient_id); }, [m.patient_id]); // eslint-disable-line
   const [specialty, setSpecialty] = useState(m.specialty || "");
   const [urgency, setUrgency] = useState(m.urgency || "Routine");
   const pending = m.status === "Needs review";
@@ -313,6 +350,8 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, posit
               {m.missing.map((f) => <li key={f} className="flag-soft">Missing: {f}</li>)}
             </ul>
           )}
+
+          {pending && !patientId && m.submitter?.patient && <NewPatient m={m} onAdded={onPatientAdded} />}
 
           <label className="field">
             <span>Patient</span>

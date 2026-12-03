@@ -13,11 +13,12 @@ Everything lands in the same inbox and goes through the same triage. Rules:
   * Partners marked trusted may auto-create when triage is confident, like internal channels.
   * API keys are stored only as SHA-256 hashes and shown once.
   * The tracking endpoint reveals only a coarse status, never patient details.
-  * If ADMIN_TOKEN is set, partner management requires it in the X-Admin-Token header.
+  * Partner management and the summary need a signed-in coordinator (see auth.py).
 """
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -31,12 +32,15 @@ from sqlalchemy.orm import Session
 import ai
 from database import get_db
 from inbox_routes import ingest, _out
-from models import ExternalSubmission, InboxMessage, Referral, ReferralPartner
+from models import ExternalSubmission, InboxMessage, Patient, Referral, ReferralPartner
 
 router = APIRouter()
 
 ORG_NAME = os.getenv("ORG_NAME", "ReferralDesk Specialty Network")
 PUBLIC_RATE_LIMIT = int(os.getenv("PUBLIC_RATE_LIMIT", "10"))       # submissions per IP per hour
+# Public requests become referrals on their own only when the patient is already on file and the
+# name AND date of birth match exactly (plus the usual triage rules). Set to false to review all.
+PUBLIC_AUTO_CREATE = os.getenv("PUBLIC_AUTO_CREATE", "true").lower() == "true"
 INBOUND_CHANNELS = {"email": "email", "fax": "fax", "sms": "sms"}
 
 # ------------------------------------------------------------------ helpers
@@ -86,11 +90,6 @@ def _record(db: Session, msg: InboxMessage, channel: str, partner: ReferralPartn
     return sub
 
 
-def _require_admin(x_admin_token: Optional[str] = Header(default=None)):
-    expected = os.getenv("ADMIN_TOKEN")
-    if expected and not (x_admin_token and hmac.compare_digest(x_admin_token, expected)):
-        raise HTTPException(status_code=401, detail="Admin token required")
-
 
 def _partner_by_key(db: Session, key: Optional[str]) -> ReferralPartner:
     if not key:
@@ -124,6 +123,7 @@ class PublicReferralIn(BaseModel):
     reason: str = Field(..., min_length=5, max_length=4000)
     consent: bool
     website: Optional[str] = None          # honeypot: real people never fill this hidden field
+    source_site: Optional[str] = Field(None, max_length=120)  # set by the website widget
 
 
 @router.get("/api/public/intake-config")
@@ -150,13 +150,33 @@ async def public_referral(payload: PublicReferralIn, request: Request, db: Sessi
             f"{'Specialty requested: ' + payload.specialty + '. ' if payload.specialty else ''}"
             f"Urgency: {payload.urgency}. Reason: {payload.reason}")
     sender = payload.submitter_org or payload.submitter_name
+    site = re.sub(r"[^a-z0-9.\-]", "", (payload.source_site or "").lower())[:80]
+    if site:
+        body += f" Sent from the referral form on {site}."
+        sender = f"{sender} (via {site})"
+
+    def verified(result):
+        if not PUBLIC_AUTO_CREATE:
+            return False, "Public form requests are set to always be reviewed"
+        p = db.query(Patient).filter(Patient.id == result["patient_id"]).first() if result["patient_id"] else None
+        same = (p and payload.patient_dob and p.date_of_birth == payload.patient_dob.strip()
+                and p.first_name.lower() == payload.patient_first_name.strip().lower()
+                and p.last_name.lower() == payload.patient_last_name.strip().lower())
+        if same:
+            return True, None
+        return False, "Sent through the public form and the patient's name and date of birth don't both match a record: check before creating"
+
     msg = await ingest(db, "web_form", body, sender, f"{who}: {payload.specialty or 'specialty not given'}",
-                       allow_auto=False, review_reason="Sent through the public form: verify the sender before creating")
+                       allow_auto=verified)
     sub = _record(db, msg, "web_form", submitter_type=payload.submitter_type,
                   submitter_name=payload.submitter_name, submitter_org=payload.submitter_org,
-                  submitter_email=payload.submitter_email, submitter_phone=payload.submitter_phone)
-    return {"tracking_id": sub.id, "status": "Received",
-            "message": "Thanks. The referral team will review this, usually within one business day."}
+                  submitter_email=payload.submitter_email, submitter_phone=payload.submitter_phone,
+                  patient_first_name=payload.patient_first_name, patient_last_name=payload.patient_last_name,
+                  patient_dob=payload.patient_dob)
+    accepted = msg.status == "Auto-created"
+    return {"tracking_id": sub.id, "status": "Accepted" if accepted else "Received",
+            "message": ("Thanks. The referral has been accepted and the team is finding a specialist."
+                        if accepted else "Thanks. The referral team will review this, usually within one business day.")}
 
 
 # ------------------------------------------------------------------ 2. tracking
@@ -293,12 +313,12 @@ def _new_key() -> str:
     return "rdk_" + secrets.token_urlsafe(24)
 
 
-@router.get("/api/partners", dependencies=[Depends(_require_admin)])
+@router.get("/api/partners")
 def list_partners(db: Session = Depends(get_db)):
     return [_partner_out(p) for p in db.query(ReferralPartner).order_by(ReferralPartner.created_at.desc()).all()]
 
 
-@router.post("/api/partners", dependencies=[Depends(_require_admin)])
+@router.post("/api/partners")
 def create_partner(payload: PartnerIn, db: Session = Depends(get_db)):
     key = _new_key()
     p = ReferralPartner(name=payload.name.strip(), contact_email=payload.contact_email, trusted=payload.trusted,
@@ -310,7 +330,7 @@ def create_partner(payload: PartnerIn, db: Session = Depends(get_db)):
     return _partner_out(p, key)
 
 
-@router.post("/api/partners/{partner_id}/rotate-key", dependencies=[Depends(_require_admin)])
+@router.post("/api/partners/{partner_id}/rotate-key")
 def rotate_key(partner_id: str, db: Session = Depends(get_db)):
     p = db.query(ReferralPartner).filter(ReferralPartner.id == partner_id).first()
     if not p:
@@ -327,7 +347,7 @@ class PartnerPatch(BaseModel):
     trusted: Optional[bool] = None
 
 
-@router.patch("/api/partners/{partner_id}", dependencies=[Depends(_require_admin)])
+@router.patch("/api/partners/{partner_id}")
 def update_partner(partner_id: str, payload: PartnerPatch, db: Session = Depends(get_db)):
     p = db.query(ReferralPartner).filter(ReferralPartner.id == partner_id).first()
     if not p:

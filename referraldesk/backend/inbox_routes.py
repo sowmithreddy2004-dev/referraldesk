@@ -25,9 +25,9 @@ def ensure_inbox_schema():
     """Create the inbox table if it is missing (idempotent). Alembic 0002 does the same for
     environments that run migrations; whichever runs first wins and the other is a no-op."""
     InboxMessage.__table__.create(bind=engine, checkfirst=True)
-    from models import ReferralPartner, ExternalSubmission
-    ReferralPartner.__table__.create(bind=engine, checkfirst=True)
-    ExternalSubmission.__table__.create(bind=engine, checkfirst=True)
+    from models import ReferralPartner, ExternalSubmission, User, UserSession, ChatAction
+    for model in (ReferralPartner, ExternalSubmission, User, UserSession, ChatAction):
+        model.__table__.create(bind=engine, checkfirst=True)
 
 
 # ------------------------------------------------------------------ schemas
@@ -43,11 +43,6 @@ class ApproveIn(BaseModel):
     patient_id: Optional[str] = None
     specialty: Optional[str] = None
     urgency: Optional[str] = None
-
-
-class ChatIn(BaseModel):
-    message: str
-    history: list[dict] = []
 
 
 def _out(m: InboxMessage) -> dict:
@@ -73,15 +68,18 @@ def _submitter(m: InboxMessage):
         return None
     return {"type": sub.submitter_type, "name": sub.submitter_name, "org": sub.submitter_org,
             "email": sub.submitter_email, "phone": sub.submitter_phone,
-            "partner": sub.partner.name if sub.partner else None, "tracking_id": sub.id}
+            "partner": sub.partner.name if sub.partner else None, "tracking_id": sub.id,
+            "patient": ({"first_name": sub.patient_first_name, "last_name": sub.patient_last_name,
+                         "date_of_birth": sub.patient_dob} if sub.patient_first_name else None)}
 
 
 # ------------------------------------------------------------------ core intake
 
-async def process_message(db: Session, msg: InboxMessage, allow_auto: bool = True,
+async def process_message(db: Session, msg: InboxMessage, allow_auto=True,
                           review_reason: str | None = None) -> InboxMessage:
     """Triage one stored message and, if safe, turn it into a referral automatically.
-    allow_auto=False (unauthenticated outside channels) always leaves it for a coordinator."""
+    allow_auto: True, False (always leave it for a coordinator), or a function
+    result -> (ok, reason) for channels that need an extra check, such as the public form."""
     result = await ai.triage(db, f"{msg.subject or ''}\n{msg.body}")
     msg.patient_id = result["patient_id"]
     msg.specialty = result["specialty"]
@@ -89,9 +87,11 @@ async def process_message(db: Session, msg: InboxMessage, allow_auto: bool = Tru
     msg.confidence = result["confidence"]
     msg.ai_mode = result["ai_mode"]
     msg.status = ai.decide(result)
-    if not allow_auto and msg.status == "Auto-created":
-        msg.status = "Needs review"
-        result["flags"].append(review_reason or "Unverified outside sender: review before creating")
+    if msg.status == "Auto-created":
+        ok, reason = allow_auto(result) if callable(allow_auto) else (bool(allow_auto), review_reason)
+        if not ok:
+            msg.status = "Needs review"
+            result["flags"].append(reason or "Unverified outside sender: review before creating")
     msg.extracted = json.dumps({k: result[k] for k in
                                 ("summary", "missing", "flags", "duplicate_of", "patient_matched_by")})
     db.add(msg)
@@ -109,7 +109,7 @@ async def process_message(db: Session, msg: InboxMessage, allow_auto: bool = Tru
 
 
 async def ingest(db: Session, source: str, body: str, sender=None, subject=None,
-                 allow_auto: bool = True, review_reason: str | None = None) -> InboxMessage:
+                 allow_auto=True, review_reason: str | None = None) -> InboxMessage:
     if source not in SOURCES:
         raise HTTPException(status_code=400, detail=f"source must be one of {SOURCES}")
     if not body or not body.strip():
@@ -195,6 +195,45 @@ async def approve(message_id: str, payload: ApproveIn, db: Session = Depends(get
     return _out(msg)
 
 
+class NewPatientIn(BaseModel):
+    insurance_plan_id: Optional[str] = None
+    date_of_birth: Optional[str] = None
+
+
+@router.get("/api/insurance-plans")
+def insurance_plans(db: Session = Depends(get_db)):
+    from models import InsurancePlan
+    return [{"id": p.id, "name": p.name, "network_id": p.network_id} for p in db.query(InsurancePlan).all()]
+
+
+@router.post("/api/inbox/{message_id}/create-patient")
+def create_patient_from_message(message_id: str, payload: NewPatientIn, db: Session = Depends(get_db)):
+    """Adds the person named in an outside request as a new patient, then links them to the request."""
+    msg = db.query(InboxMessage).filter(InboxMessage.id == message_id).first()
+    if not msg:
+        raise HTTPException(status_code=404, detail="Inbox message not found")
+    if msg.patient_id:
+        raise HTTPException(status_code=409, detail="This request is already linked to a patient")
+    sub = msg.submission
+    if not sub or not sub.patient_first_name or not sub.patient_last_name:
+        raise HTTPException(status_code=400, detail="This request has no patient name to add")
+    dob = payload.date_of_birth or sub.patient_dob
+    if not dob:
+        raise HTTPException(status_code=400, detail="Add the patient's date of birth first")
+    p = Patient(first_name=sub.patient_first_name.strip(), last_name=sub.patient_last_name.strip(),
+                date_of_birth=dob, insurance_plan_id=payload.insurance_plan_id or None)
+    db.add(p)
+    db.flush()
+    msg.patient_id = p.id
+    extra = json.loads(msg.extracted or "{}")
+    extra["missing"] = [m for m in extra.get("missing", []) if "patient" not in m]
+    extra["patient_matched_by"] = "added as a new patient"
+    msg.extracted = json.dumps(extra)
+    db.commit()
+    db.refresh(msg)
+    return _out(msg)
+
+
 @router.post("/api/inbox/{message_id}/dismiss")
 def dismiss(message_id: str, db: Session = Depends(get_db)):
     msg = db.query(InboxMessage).filter(InboxMessage.id == message_id).first()
@@ -252,13 +291,6 @@ async def simulate_intake(count: int = 6, db: Session = Depends(get_db)):
 
 
 # ------------------------------------------------------------------ chat, AI status, explanation
-
-@router.post("/api/chat")
-async def chat_endpoint(payload: ChatIn, db: Session = Depends(get_db)):
-    if not payload.message.strip():
-        raise HTTPException(status_code=400, detail="message is required")
-    return await ai.chat(db, payload.message, payload.history)
-
 
 @router.get("/api/ai/status")
 def ai_status():

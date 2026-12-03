@@ -175,7 +175,52 @@ class ExternalSubmission(Base):
     submitter_org = Column(String, nullable=True)
     submitter_email = Column(String, nullable=True)
     submitter_phone = Column(String, nullable=True)
+    patient_first_name = Column(String, nullable=True)   # as typed by the sender, to add a new patient
+    patient_last_name = Column(String, nullable=True)
+    patient_dob = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     inbox_message = relationship("InboxMessage")
     partner = relationship("ReferralPartner")
+
+
+class User(Base):
+    """A coordinator who can sign in. Passwords are stored as salted scrypt hashes."""
+    __tablename__ = "users"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    email = Column(String, nullable=False, unique=True, index=True)
+    name = Column(String, nullable=False)
+    password_hash = Column(String, nullable=False)
+    role = Column(String, nullable=False, default="coordinator")   # admin | coordinator
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    last_login_at = Column(DateTime, nullable=True)
+
+
+class UserSession(Base):
+    """A signed-in browser. Only a hash of the cookie value is stored."""
+    __tablename__ = "user_sessions"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+
+    user = relationship("User")
+
+
+class ChatAction(Base):
+    """A change the assistant proposed. Nothing happens until a signed-in person confirms it."""
+    __tablename__ = "chat_actions"
+
+    id = Column(String, primary_key=True, default=gen_id)
+    kind = Column(String, nullable=False)
+    params = Column(Text, nullable=False)        # JSON
+    summary = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="proposed")  # proposed | done | cancelled | failed
+    result = Column(Text, nullable=True)         # JSON
+    created_by = Column(String, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    handled_at = Column(DateTime, nullable=True)

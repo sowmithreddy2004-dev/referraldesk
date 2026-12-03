@@ -19,15 +19,24 @@ def test_intake_config_lists_specialties():
     assert "Cardiology" in c["specialties"] and c["emergency_notice"]
 
 
-def test_public_form_never_auto_creates_and_can_be_tracked():
-    r = client.post("/api/public/referrals", json=FORM)
+def test_public_form_auto_creates_only_for_a_verified_patient():
+    ok = client.post("/api/public/referrals", json=FORM).json()
+    assert ok["status"] == "Accepted"
+    assert client.get(f"/api/public/track/{ok['tracking_id']}").json()["status"] in ("Accepted", "Scheduled")
+    wrong_dob = client.post("/api/public/referrals", json={**FORM, "specialty": "Dermatology", "patient_dob": "1972-11-03",
+                                                           "reason": "Itchy eczema rash on both hands for a month."}).json()
+    assert wrong_dob["status"] == "Received"
+
+
+def test_unverified_public_form_goes_to_review_and_can_be_tracked():
+    r = client.post("/api/public/referrals", json={**FORM, "patient_dob": None, "specialty": "Endocrinology",
+                                                   "reason": "Thyroid levels high, please see endocrinology."})
     assert r.status_code == 200, r.text
     code = r.json()["tracking_id"]
-    inbox = [m for m in client.get("/api/inbox").json() if m["source"] == "web_form"]
-    m = inbox[0]
+    m = [m for m in client.get("/api/inbox").json() if m.get("submitter") and m["submitter"]["tracking_id"] == code][0]
     assert m["status"] == "Needs review" and not m["referral_id"]
     assert m["submitter"]["org"] == "Hillside Family Practice" and m["submitter"]["tracking_id"] == code
-    assert any("public form" in f for f in m["flags"])
+    assert any("public form" in f for f in m["flags"]) and m["submitter"]["patient"]["last_name"] == "Whitfield"
     t = client.get(f"/api/public/track/{code}").json()
     assert t["status"] == "In review" and "Whitfield" not in str(t)
     client.post(f"/api/inbox/{m['id']}/approve", json={})
@@ -94,3 +103,18 @@ def test_inbound_email_fax_sms_webhooks():
     assert client.post(f"/api/inbound/email/{tok}", data={"subject": "empty"}).status_code == 400
     summary = client.get("/api/intake/summary").json()
     assert summary["by_channel"].get("email") and summary["by_channel"].get("sms") and summary["by_channel"].get("fax")
+
+
+def test_new_patient_from_public_form():
+    r = client.post("/api/public/referrals", json={**FORM, "patient_first_name": "Priya", "patient_last_name": "Nair",
+                                                   "patient_dob": "1994-05-06", "specialty": "Dermatology",
+                                                   "reason": "Changing mole on the back, family history of melanoma."}).json()
+    assert r["status"] == "Received"
+    m = [m for m in client.get("/api/inbox").json() if m.get("submitter") and m["submitter"]["tracking_id"] == r["tracking_id"]][0]
+    assert m["patient_id"] is None
+    plans = client.get("/api/insurance-plans").json()
+    out = client.post(f"/api/inbox/{m['id']}/create-patient", json={"insurance_plan_id": plans[0]["id"]}).json()
+    assert out["patient_name"] == "Priya Nair" and out["patient_id"]
+    assert client.post(f"/api/inbox/{m['id']}/create-patient", json={}).status_code == 409
+    done = client.post(f"/api/inbox/{m['id']}/approve", json={}).json()
+    assert done["status"] == "Approved" and done["referral_id"]

@@ -12,6 +12,8 @@ Base.metadata.create_all(bind=engine)
 import runpy
 runpy.run_path(os.path.join(os.path.dirname(__file__), "..", "seed.py"))
 client = TestClient(app)
+ADMIN = {"name": "Test Admin", "email": "admin@example.com", "password": "correct horse battery"}
+assert client.post("/api/auth/setup", json=ADMIN).status_code == 200  # signs this client in
 
 
 def test_confident_fax_auto_creates():
@@ -50,10 +52,11 @@ def test_fhir_servicerequest_and_approval_flow():
             "code": {"text": "Endocrinology consult"}, "note": [{"text": "A1C elevated, diabetes follow-up"}]}
     r = client.post("/api/inbox/fhir", json=fhir).json()
     assert r["source"] == "ehr_fhir" and r["specialty"] == "Endocrinology" and r["urgency"] == "Urgent"
-    draft = client.post("/api/chat", json={"message": "Refer Aisha Bello to dermatology for a rash"}).json()
-    assert draft["actions"], draft
-    iid = draft["actions"][0]["inbox_id"]
-    ok = client.post(f"/api/inbox/{iid}/approve", json={}).json()
+    review = client.post("/api/inbox/ingest", json={"source": "email", "body": "Please see Aisha Bello about ongoing issues."}).json()
+    assert review["status"] == "Needs review" and review["specialty"] is None
+    iid = review["id"]
+    assert client.post(f"/api/inbox/{iid}/approve", json={}).status_code == 400  # no specialty yet
+    ok = client.post(f"/api/inbox/{iid}/approve", json={"specialty": "Dermatology"}).json()
     assert ok["status"] == "Approved" and ok["referral_id"]
     assert client.post(f"/api/inbox/{iid}/approve", json={}).status_code == 409
 

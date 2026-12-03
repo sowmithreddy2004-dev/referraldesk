@@ -8,12 +8,31 @@ const EMPTY = {
 };
 
 export default function PublicReferral() {
-  const embed = new URLSearchParams(window.location.search).has("embed");
+  const params = new URLSearchParams(window.location.search);
+  const embed = params.has("embed");
+  const site = params.get("site");
   const [cfg, setCfg] = useState(null);
   const [f, setF] = useState(EMPTY);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
+
+  // Inside the website widget: tell the host page how tall we are, so its frame fits.
+  // Measure the content, not the document: the document is at least as tall as the frame and would never shrink.
+  useEffect(() => {
+    if (!embed || window.parent === window) return;
+    const el = document.querySelector(".public");
+    if (!el) return;
+    const post = () => window.parent.postMessage({ type: "referraldesk:height", height: Math.ceil(el.getBoundingClientRect().height) }, "*");
+    post();
+    const ro = new ResizeObserver(post);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [embed, done]);
+
+  useEffect(() => {
+    if (done && embed && window.parent !== window) window.parent.postMessage({ type: "referraldesk:done", status: done.status }, "*");
+  }, [done, embed]);
 
   useEffect(() => {
     document.title = "Send a referral";
@@ -31,6 +50,7 @@ export default function PublicReferral() {
       const payload = { ...f };
       for (const k of ["submitter_org", "submitter_email", "submitter_phone", "patient_dob", "specialty"]) if (!payload[k]) payload[k] = null;
       if (patientSelf) payload.submitter_org = null;
+      if (site) payload.source_site = site;
       setDone(await api.submitPublicReferral(payload));
       window.scrollTo(0, 0);
     } catch (err) {
@@ -43,7 +63,7 @@ export default function PublicReferral() {
     return (
       <div className={`public ${embed ? "public-embed" : ""}`}>
         <div className="public-done">
-          <h1>Referral sent</h1>
+          <h1>{done.status === "Accepted" ? "Referral accepted" : "Referral sent"}</h1>
           <p>{done.message || "The referral team will review it shortly."}</p>
           <p>Keep this tracking code to check progress. It does not show any patient details.</p>
           <div className="tracking-code">{done.tracking_id}</div>
@@ -60,6 +80,12 @@ export default function PublicReferral() {
 
   return (
     <div className={`public ${embed ? "public-embed" : ""}`}>
+      {embed && (
+        <div className="embed-head">
+          <h1>Send a referral{cfg?.org_name ? ` to ${cfg.org_name}` : ""}</h1>
+          <p className="emergency">{cfg?.emergency_notice || "This form is not for emergencies. If this is a medical emergency, call 911."}</p>
+        </div>
+      )}
       {!embed && (
         <aside className="public-side">
           <div className="public-org">{cfg?.org_name || " "}</div>

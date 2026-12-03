@@ -16,6 +16,8 @@ env:
   DEPLOYMENT: backend
   IMAGE: us-central1-docker.pkg.dev/ee-vivekvardhan43862/referraldesk-repo/backend
   APP_URL: https://8-233-65-8.sslip.io
+  # SHA-256 of the one-time code needed to create the first admin account (the code itself is not stored here).
+  SETUP_CODE_SHA256: 161c0590fbf6c72a2d29dae80a016a2634abea012fc819fdec0f666d0a192c9a
 
 jobs:
   deploy:
@@ -58,7 +60,7 @@ jobs:
           case "$COMMIT_MSG" in *"[simulate-failure]"*) SIM=true;; esac
           echo "Simulate failure: $SIM"
           C=$(kubectl -n "$NAMESPACE" get deploy "$DEPLOYMENT" -o jsonpath='{.spec.template.spec.containers[0].name}')
-          kubectl -n "$NAMESPACE" patch deploy "$DEPLOYMENT" -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$C\",\"image\":\"$IMAGE:$GITHUB_SHA\",\"env\":[{\"name\":\"APP_VERSION\",\"value\":\"$GITHUB_SHA\"},{\"name\":\"SIMULATE_READINESS_FAILURE\",\"value\":\"$SIM\"}]}]}}}}"
+          kubectl -n "$NAMESPACE" patch deploy "$DEPLOYMENT" -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$C\",\"image\":\"$IMAGE:$GITHUB_SHA\",\"env\":[{\"name\":\"APP_VERSION\",\"value\":\"$GITHUB_SHA\"},{\"name\":\"SIMULATE_READINESS_FAILURE\",\"value\":\"$SIM\"},{\"name\":\"SETUP_CODE_SHA256\",\"value\":\"$SETUP_CODE_SHA256\"}]}]}}}}"
           kubectl -n "$NAMESPACE" rollout status "deploy/$DEPLOYMENT" --timeout=90s
 
       - name: Health check new version

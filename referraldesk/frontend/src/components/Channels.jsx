@@ -37,13 +37,16 @@ export default function Channels({ onChanged }) {
       </header>
       {error && <div className="banner banner-error">{error}</div>}
 
+      <WebsiteWidget by={by} />
+
       <section className="channel">
         <div className="channel-head">
           <h2>Online referral form</h2>
           <span className="channel-count">{by.web_form || 0} received</span>
         </div>
         <p>A public page anyone can fill in, no account needed. Clinics refer a patient; patients can refer themselves.
-          Senders get a tracking code to check progress. These always wait for your review.</p>
+          Senders get a tracking code to check progress. When the patient's name and date of birth match a record,
+          clear requests become referrals straight away; everything else waits for your review.</p>
         <div className="copy-row">
           <code>{formUrl}</code>
           <button className="btn btn-small" onClick={() => copyText(formUrl, toast)}>Copy link</button>
@@ -219,5 +222,56 @@ function PartnerSetup({ p, onRotate, onPatch }) {
         </button>
       </div>
     </div>
+  );
+}
+
+
+function WebsiteWidget({ by }) {
+  const toast = useToast();
+  const [tab, setTab] = useState("button");
+  const snippets = {
+    button: `<script src="${ORIGIN}/widget.js" async></script>`,
+    inline: `<div data-referraldesk-form></div>\n<script src="${ORIGIN}/widget.js" data-button="false" async></script>`,
+    own: `<button onclick="ReferralDesk.open()">Refer a patient</button>\n<script src="${ORIGIN}/widget.js" data-button="false" async></script>`,
+    api: `fetch("${ORIGIN}/api/public/referrals", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    submitter_type: "clinic",            // or "patient"
+    submitter_name: "Dr. Priya Lee",
+    submitter_org: "Hillside Family Practice",
+    submitter_email: "lee@hillside.example",
+    patient_first_name: "Maria", patient_last_name: "Gonzalez",
+    patient_dob: "1985-03-14",
+    specialty: "Cardiology",             // optional
+    urgency: "Routine",                  // or "Urgent"
+    reason: "Palpitations for three weeks",
+    consent: true,
+    source_site: location.hostname
+  })
+}).then(r => r.json()).then(r => console.log(r.tracking_id, r.status));`,
+  };
+  const tabs = [["button", "Floating button"], ["inline", "Form on the page"], ["own", "Your own button"], ["api", "Your own form (code)"]];
+  const help = {
+    button: "Adds a \u201cRequest a referral\u201d button to the corner of every page. Change it with data-label, data-color and data-position=\"left\".",
+    inline: "Shows the full form where you put the div, sized to fit.",
+    own: "Opens the form in a pop-up from any button or link on your site.",
+    api: "For a site with its own form: send the fields to this address. It works from any website and returns a tracking code.",
+  };
+  return (
+    <section className="channel channel-lead">
+      <div className="channel-head">
+        <h2>Add a referral button to any website</h2>
+        <span className="channel-count">{by.web_form || 0} received</span>
+      </div>
+      <p>Paste one line into a clinic's website, your own site, or a partner's patient portal. Visitors send a referral
+        without leaving that site, it lands in your inbox straight away, and verified requests become referrals on their own.</p>
+      <div className="segmented segmented-small widget-tabs" role="tablist">
+        {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
+      <p className="muted small widget-help">{help[tab]}</p>
+      <div className="code-block"><pre>{snippets[tab]}</pre><button className="btn btn-small btn-quiet" onClick={() => copyText(snippets[tab], toast)}>Copy</button></div>
+      <a className="btn btn-small btn-quiet" href="/widget-demo.html" target="_blank" rel="noreferrer">See it on a sample clinic website</a>
+    </section>
   );
 }
