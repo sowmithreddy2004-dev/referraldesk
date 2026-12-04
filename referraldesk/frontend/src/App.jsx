@@ -59,15 +59,25 @@ export default function App() {
   return (
     <ToastProvider>
       {user
-        ? <Shell user={user} onSignOut={async () => { await api.logout().catch(() => {}); setUser(null); check(); }} />
-        : <SignIn state={state} onSignedIn={(u) => { setUser(u); setState({ ...state, needs_setup: false }); }} />}
+        ? <Shell user={user} onSignOut={async () => {
+            await api.logout().catch(() => {});
+            window.history.replaceState(null, "", window.location.pathname);
+            setUser(null); check();
+          }} />
+        : <SignIn state={state} onSignedIn={(u) => {
+            // Every sign-in lands on the Home dashboard.
+            window.history.replaceState(null, "", `${window.location.pathname}#home`);
+            setUser(u); setState({ ...state, needs_setup: false });
+          }} />}
     </ToastProvider>
   );
 }
 
 function Shell({ user, onSignOut }) {
   const toast = useToast();
-  const [view, setView] = useState(viewFromHash);
+  // Opening the app always starts on the Home dashboard; links inside the app move on from there.
+  const [view, setView] = useState("home");
+  useEffect(() => { window.history.replaceState(null, "", `${window.location.pathname}#home`); }, []);
   const [brand, setBrand] = useState(null);
   const [referrals, setReferrals] = useState([]);
   const [inbox, setInbox] = useState([]);

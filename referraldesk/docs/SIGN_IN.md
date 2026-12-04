@@ -12,9 +12,16 @@ Optional: to require a one-time **setup code** (for example on a fresh database 
 code's SHA-256 in `SETUP_CODE_SHA256` in `.github/workflows/deploy.yml` and deploy. Opening `/?setup=CODE`
 then fills the code in.
 
+## Create account
+The sign-in page has **Sign in** and **Create account** tabs. Anyone can create a coordinator account and
+goes straight to the Home dashboard (the very first account on a site becomes the admin). To close self
+sign-up, set `ALLOW_SIGNUP=false` on the backend; the tab disappears and only an admin can add people.
+
+Every sign-in, and every fresh visit while signed in, opens on the **Home** dashboard.
+
 ## Accounts
 - Click your name at the bottom of the sidebar to change your password, see the team, and (admins) add
   people or switch accounts off. Switching an account off signs it out everywhere.
 - Passwords are salted scrypt hashes. Sessions are random cookies (HttpOnly, SameSite=Lax, Secure on HTTPS)
   stored only as hashes, valid for `SESSION_DAYS` (default 7).
-- Sign-in and setup are rate limited per address.
+- Sign-in, account creation and setup are rate limited per address.

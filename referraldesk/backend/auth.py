@@ -3,6 +3,9 @@
 * Passwords: salted scrypt. Sessions: a random cookie (HttpOnly, SameSite=Lax); only its SHA-256 is stored.
 * Every /api route needs a signed-in user except the ones people outside the office use
   (public form, tracking, partner API, inbound webhooks) and health/version checks.
+* Create account: /api/auth/register lets anyone make a coordinator account from the sign-in page
+  (the very first account becomes the admin). Set ALLOW_SIGNUP=false to turn this off and
+  only let an admin add people.
 * First run: when there are no users, /api/auth/setup creates the first admin. If
   SETUP_CODE_SHA256 is set (it is on the deployed site), the setup code whose SHA-256 matches
   must be given, so nobody else can claim the site first.
@@ -28,7 +31,11 @@ router = APIRouter()
 COOKIE = "rd_session"
 SESSION_DAYS = int(os.getenv("SESSION_DAYS", "7"))
 PUBLIC_PREFIXES = ("/api/public/", "/api/partner/", "/api/inbound/", "/api/auth/state", "/api/auth/login",
-                   "/api/auth/setup", "/api/auth/logout")
+                   "/api/auth/setup", "/api/auth/register", "/api/auth/logout")
+
+
+def signup_open() -> bool:
+    return os.getenv("ALLOW_SIGNUP", "true").strip().lower() not in ("0", "false", "no", "off")
 PUBLIC_EXACT = {"/api/health", "/api/version"}
 
 
@@ -120,6 +127,12 @@ class SetupIn(BaseModel):
     password: str = Field(..., min_length=10, max_length=200)
 
 
+class RegisterIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    email: str = Field(..., min_length=3, max_length=160)
+    password: str = Field(..., min_length=10, max_length=200)
+
+
 class LoginIn(BaseModel):
     email: str
     password: str
@@ -147,7 +160,7 @@ def auth_state(request: Request, db: Session = Depends(get_db)):
     needs_setup = db.query(User).count() == 0
     u = user_from_request(db, request)
     return {"needs_setup": needs_setup, "setup_code_required": bool(os.getenv("SETUP_CODE_SHA256")),
-            "user": _user_out(u) if u else None}
+            "signup_open": signup_open(), "user": _user_out(u) if u else None}
 
 
 @router.post("/api/auth/setup")
@@ -162,6 +175,28 @@ def setup(payload: SetupIn, request: Request, response: Response, db: Session = 
             raise HTTPException(status_code=403, detail="That setup code is not right")
     u = User(email=payload.email.strip().lower(), name=payload.name.strip(),
              password_hash=hash_password(payload.password), role="admin", active=True)
+    db.add(u)
+    db.commit()
+    start_session(db, u, request, response)
+    return _user_out(u)
+
+
+@router.post("/api/auth/register")
+def register(payload: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    """Create your own account from the sign-in page. The first account on the site becomes the admin."""
+    if not signup_open():
+        raise HTTPException(status_code=403, detail="New accounts are switched off here. Ask your admin to add you.")
+    _rate_limit(f"register:{_client_ip(request)}", 10, 900)
+    email = payload.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=409, detail="An account with that email already exists. Sign in instead.")
+    first = db.query(User).count() == 0
+    if first and os.getenv("SETUP_CODE_SHA256"):
+        raise HTTPException(status_code=403, detail="This site needs its setup code for the first account.")
+    u = User(email=email, name=payload.name.strip(), password_hash=hash_password(payload.password),
+             role="admin" if first else "coordinator", active=True)
     db.add(u)
     db.commit()
     start_session(db, u, request, response)
