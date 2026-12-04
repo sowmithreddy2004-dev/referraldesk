@@ -24,6 +24,7 @@ from assistant import router as assistant_router
 from settings import router as settings_router
 from opendata import router as opendata_router
 from insights import router as insights_router, daily_summary_loop
+from patients import router as patients_router
 
 MOCK_EHR_URL = os.getenv("MOCK_EHR_URL", "http://localhost:9000")
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
@@ -38,6 +39,7 @@ app.include_router(assistant_router)
 app.include_router(settings_router)
 app.include_router(opendata_router)
 app.include_router(insights_router)
+app.include_router(patients_router)
 
 app.add_middleware(
     CORSMiddleware,

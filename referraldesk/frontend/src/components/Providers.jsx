@@ -6,6 +6,7 @@ export default function Providers() {
   const toast = useToast();
   const [dir, setDir] = useState(null);
   const [spec, setSpec] = useState("");
+  const [editing, setEditing] = useState(null);
 
   const load = useCallback(() => api.providerDirectory().then(setDir).catch((e) => toast(e.message, "error")), [toast]);
   useEffect(() => { load(); }, [load]);
@@ -22,8 +23,7 @@ export default function Providers() {
       <header className="page-head">
         <div>
           <h1>Providers</h1>
-          <p className="lede">Specialists that referrals are matched to. Add real ones from the national NPI Registry, then set the networks they take,
-            how soon they can see someone, and who they suit best. Matching uses all of it.</p>
+          <p className="lede">The specialists referrals are matched to. Find real ones in the national registry, then click Edit to set their networks and availability.</p>
         </div>
       </header>
 
@@ -37,10 +37,11 @@ export default function Providers() {
       </div>
       <div className="table-wrap">
         <table className="table table-static">
-          <thead><tr><th>Provider</th><th>Specialty</th><th>Networks taken</th><th>Capacity</th><th>Fit</th><th>Active</th></tr></thead>
+          <thead><tr><th>Provider</th><th>Specialty</th><th>Networks</th><th>Availability and fit</th><th>Active</th><th /></tr></thead>
           <tbody>
             {shown.map((p) => (
-              <tr key={p.id}>
+              <React.Fragment key={p.id}>
+              <tr>
                 <td>
                   <b>{p.name}</b>
                   {p.npi && <div className="muted small">NPI {p.npi}{p.phone ? `, ${p.phone}` : ""}</div>}
@@ -48,6 +49,19 @@ export default function Providers() {
                 </td>
                 <td>{p.specialty}</td>
                 <td>
+                  {p.network_ids.length ? p.network_ids.join(", ") : <span className="text-late small">None: can't be matched</span>}
+                </td>
+                <td className="small">
+                  {[`${p.availability_score}/10 available`, p.wait_days != null ? `${p.wait_days}-day wait` : null,
+                    !p.accepts_new ? "not taking new patients" : null, p.languages, p.gender, p.telehealth ? "telehealth" : null]
+                    .filter(Boolean).join(", ")}
+                </td>
+                <td>{p.active_referrals}</td>
+                <td><button className="btn btn-small btn-quiet" onClick={() => setEditing(editing === p.id ? null : p.id)}>{editing === p.id ? "Done" : "Edit"}</button></td>
+              </tr>
+              {editing === p.id && (
+                <tr className="edit-row"><td colSpan={6}><div className="edit-grid">
+                <div>
                   <div className="net-picks">
                     {dir.networks.map(([id, name]) => (
                       <label key={id} title={name}>
@@ -58,8 +72,8 @@ export default function Providers() {
                     ))}
                   </div>
                   {p.network_ids.length === 0 && <div className="text-late small">Takes no network yet: can't be matched</div>}
-                </td>
-                <td className="cap">
+                </div>
+                <div className="cap">
                   <label>Availability
                     <select value={p.availability_score} onChange={(e) => patch(p, { availability_score: Number(e.target.value) })}>
                       {Array.from({ length: 11 }, (_, i) => <option key={i} value={i}>{i}/10</option>)}
@@ -70,8 +84,8 @@ export default function Providers() {
                       onBlur={(e) => { const v = e.target.value; if (String(v) !== String(p.wait_days ?? "")) patch(p, v === "" ? { clear_wait: true } : { wait_days: Number(v) }); }} />
                   </label>
                   <label className="toggle"><input type="checkbox" checked={p.accepts_new} onChange={(e) => patch(p, { accepts_new: e.target.checked })} /> Taking new patients</label>
-                </td>
-                <td className="cap">
+                </div>
+                <div className="cap">
                   <label>Languages
                     <input defaultValue={p.languages || ""} placeholder="English, Spanish"
                       onBlur={(e) => { if (e.target.value !== (p.languages || "")) patch(p, { languages: e.target.value }); }} />
@@ -82,9 +96,10 @@ export default function Providers() {
                     </select>
                   </label>
                   <label className="toggle"><input type="checkbox" checked={p.telehealth} onChange={(e) => patch(p, { telehealth: e.target.checked })} /> Telehealth</label>
-                </td>
-                <td>{p.active_referrals}</td>
-              </tr>
+                </div>
+                </div></td></tr>
+              )}
+              </React.Fragment>
             ))}
           </tbody>
         </table>
