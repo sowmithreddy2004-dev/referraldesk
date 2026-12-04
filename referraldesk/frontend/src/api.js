@@ -82,6 +82,7 @@ export const api = {
   aiStatus: () => fetch(`${API_BASE}/ai/status`).then(handle),
   matchExplanation: (id) => fetch(`${API_BASE}/referrals/${id}/match-explanation`).then(handle),
 
+  createPatient: (payload) => post(`${API_BASE}/patients`, payload),
   insurancePlans: () => fetch(`${API_BASE}/insurance-plans`).then(handle),
   createPatientFromInbox: (id, payload) => post(`${API_BASE}/inbox/${id}/create-patient`, payload),
 

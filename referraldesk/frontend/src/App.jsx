@@ -226,7 +226,7 @@ function Shell({ user, onSignOut }) {
 
       {selectedId && <ReferralDetail referralId={selectedId} onClose={() => setSelectedId(null)} onChanged={refreshAll} />}
       {showNew && (
-        <NewReferralForm patients={patients} onClose={() => setShowNew(false)}
+        <NewReferralForm patients={patients} onClose={() => setShowNew(false)} onPatientAdded={refreshPatients}
           onCreated={(r) => { setShowNew(false); refreshReferrals(); go("referrals"); setSelectedId(r.id); }} />
       )}
       {showHelp && <HelpOverlay onClose={() => setShowHelp(false)} />}

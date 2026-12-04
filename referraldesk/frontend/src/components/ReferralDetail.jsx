@@ -10,6 +10,7 @@ export default function ReferralDetail({ referralId, onClose, onChanged }) {
   const [error, setError] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [draft, setDraft] = useState(null);   // "referrer" | "patient"
+  const [allHistory, setAllHistory] = useState(false);
   const closeRef = useRef(null);
 
   const load = useCallback(async () => {
@@ -139,7 +140,7 @@ export default function ReferralDetail({ referralId, onClose, onChanged }) {
             <section className="drawer-section">
               <h3>History</h3>
               <ol className="timeline">
-                {[...r.events].reverse().map((ev) => (
+                {[...r.events].reverse().slice(0, allHistory ? undefined : 3).map((ev) => (
                   <li key={ev.id}>
                     <b>{ev.event_type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}</b>
                     {ev.detail && <p>{ev.detail}</p>}
@@ -147,6 +148,11 @@ export default function ReferralDetail({ referralId, onClose, onChanged }) {
                   </li>
                 ))}
               </ol>
+              {r.events.length > 3 && (
+                <button className="link-btn" onClick={() => setAllHistory(!allHistory)}>
+                  {allHistory ? "Show less" : `Show all ${r.events.length} events`}
+                </button>
+              )}
             </section>
           </>
         )}

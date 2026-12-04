@@ -265,6 +265,7 @@ export default function Inbox({ items, patients, onChanged, onOpenReferral, onPa
 
 /** Live ICD-10-CM search (National Library of Medicine). The chosen code goes into the referral notes. */
 function DiagnosisPicker({ value, onChange }) {
+  const [show, setShow] = useState(false);
   const [q, setQ] = useState("");
   const [opts, setOpts] = useState([]);
   const [open, setOpen] = useState(false);
@@ -273,9 +274,12 @@ function DiagnosisPicker({ value, onChange }) {
     const t = setTimeout(() => api.icd10(q).then((r) => { setOpts(r.results); setOpen(true); }).catch(() => setOpts([])), 250);
     return () => clearTimeout(t);
   }, [q, value]);
+  if (!show && !value) {
+    return <button type="button" className="link-btn dx-link" onClick={() => setShow(true)}>+ Add a diagnosis code (optional)</button>;
+  }
   return (
     <div className="field dx">
-      <span>Diagnosis code <small className="muted">optional, ICD-10</small></span>
+      <span>Diagnosis code <small className="muted">ICD-10</small></span>
       {value ? (
         <div className="dx-chosen"><b>{value}</b><button type="button" className="btn btn-small btn-quiet" onClick={() => { onChange(""); setQ(""); }}>Change</button></div>
       ) : (
@@ -399,11 +403,6 @@ function Review({ m, patients, busy, onApprove, onDismiss, onOpenReferral, onPat
               </ul>
             </div>
           )}
-          <div className="legend">
-            <span><mark className="hl hl-pt">name</mark> patient</span>
-            <span><mark className="hl hl-sp">words</mark> specialty</span>
-            <span><mark className="hl hl-urg">words</mark> urgency</span>
-          </div>
         </div>
 
         <div className="reading">
