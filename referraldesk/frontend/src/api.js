@@ -134,6 +134,7 @@ export const api = {
   // ---- sign-in ----
   authState: () => fetch(`${API_BASE}/auth/state`).then(handle),
   setup: (payload) => post(`${API_BASE}/auth/setup`, payload),
+  register: (payload) => post(`${API_BASE}/auth/register`, payload),
   login: (email, password) => post(`${API_BASE}/auth/login`, { email, password }),
   logout: () => post(`${API_BASE}/auth/logout`, {}),
   changePassword: (current_password, new_password) => post(`${API_BASE}/auth/password`, { current_password, new_password }),

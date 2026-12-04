@@ -62,3 +62,29 @@ def test_setup_code_is_checked(monkeypatch, tmp_path):
     assert TestClient(app).get("/api/auth/state").json()["setup_code_required"] is True
     assert auth.verify_password("pw-123456789", auth.hash_password("pw-123456789"))
     assert not auth.verify_password("pw-123456780", auth.hash_password("pw-123456789"))
+
+
+def test_anyone_can_create_an_account_from_sign_in():
+    anon = TestClient(app)
+    assert anon.get("/api/auth/state").json()["signup_open"] is True
+    r = anon.post("/api/auth/register", json={"name": "New Coord", "email": "New.Coord@Example.com", "password": "a long password 1"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["email"] == "new.coord@example.com" and body["role"] == "coordinator"
+    # signed straight in
+    assert anon.get("/api/referrals").status_code == 200
+    # same email again is refused, short password and bad email too
+    other = TestClient(app)
+    assert other.post("/api/auth/register", json={"name": "Dup", "email": "new.coord@example.com", "password": "a long password 1"}).status_code == 409
+    assert other.post("/api/auth/register", json={"name": "Shorty", "email": "s@example.com", "password": "short"}).status_code == 422
+    assert other.post("/api/auth/register", json={"name": "Bad", "email": "not-an-email", "password": "a long password 1"}).status_code == 400
+    # and the new account can sign in later
+    assert other.post("/api/auth/login", json={"email": "new.coord@example.com", "password": "a long password 1"}).status_code == 200
+
+
+def test_sign_up_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv("ALLOW_SIGNUP", "false")
+    anon = TestClient(app)
+    assert anon.get("/api/auth/state").json()["signup_open"] is False
+    r = anon.post("/api/auth/register", json={"name": "Nope", "email": "nope@example.com", "password": "a long password 1"})
+    assert r.status_code == 403

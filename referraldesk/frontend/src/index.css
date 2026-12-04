@@ -402,6 +402,13 @@ select:disabled { background: var(--bg); color: var(--ink-2); }
 .signin-card > p.muted { margin-bottom: 16px; }
 .link-ok { background: var(--ok-tint); color: var(--ok); font-weight: 600; font-size: 13.5px; padding: 8px 11px; border-radius: var(--r-sm); margin-bottom: 12px; }
 .signin-btn { width: 100%; margin: 6px 0 10px; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-top: 18px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+.auth-tabs button { border: 0; background: transparent; padding: 9px 10px; border-radius: 9px; font: inherit; font-weight: 600; font-size: 14.5px; color: var(--ink-2); cursor: pointer; }
+.auth-tabs button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(22, 32, 44, 0.12); }
+.auth-tabs button:focus-visible, .linklike:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.auth-switch { text-align: center; margin-bottom: 8px; }
+.linklike { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--action); cursor: pointer; }
+.linklike:hover { text-decoration: underline; }
 .brand-dark { color: var(--navy); padding: 0; }
 .account { width: min(640px, 100%); }
 .account-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
